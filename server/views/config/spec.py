@@ -28,7 +28,8 @@ ROWS = [
 ]
 
 PATH_FIELDS = [("model", "Model (.gguf)"), ("mmproj", "Multimodal projector (mmproj)"),
-               ("chat-template-file", "Chat template file (chat-template-file)")]
+               ("chat-template-file", "Chat template file (chat-template-file)"),
+               ("server-exe", "llama-server executable for this model (server-exe), empty = Settings")]
 
 TRISTATE_FIELDS = [("jinja", "Jinja"), ("no-webui", "no-webui"), ("metrics", "metrics"),
                    ("no-mmproj-offload", "no-mmproj-offload")]
@@ -257,7 +258,6 @@ ui-mcp-proxy-allow-private-urls | f | Let the MCP proxy reach local/LAN addresse
 ui-agent | f | Agent mode in Llama Chat with browser-side tools only (no server tools or MCP proxy)
 tools | t | Experimental built-in agent tools (or "all"); keep off in untrusted environments
 tools-runtime | t | Experimental: run tools in docker:<image>, podman:<image>, docker-container:<id>, podman-container:<id> or ssh:<target>
-mcp-servers-config | p | Experimental JSON file with MCP server definitions (Cursor format)
 mcp-servers-json | t | Experimental inline MCP server definitions (JSON)
 agent | b | Enable CORS proxy and all built-in tools (untrusted environments: keep off)
 allow-unauthenticated-tools | f | Allow tools/MCP on a non-loopback address without an API key (trusted networks only)

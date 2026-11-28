@@ -13,13 +13,15 @@ SETTINGS_FILE = "config/settings.ini"
 
 GLOBAL = "*"
 
-APP_ONLY = {"load-on-startup", "stop-timeout", "mcp"}  # keys never passed to llama-server
+APP_ONLY = {"load-on-startup", "stop-timeout", "mcp", "server-exe"}  # keys never passed to llama-server
+
+EXE_KEY = "server-exe"  # per-model llama-server executable; empty = the Settings path
 
 PATH_KEYS = {"model", "mmproj", "model-draft", "lora", "lora-scaled", "chat-template-file", "grammar-file",
              "json-schema-file", "slot-save-path", "media-path", "api-key-file", "ssl-key-file", "ssl-cert-file",
              "lookup-cache-static", "lookup-cache-dynamic", "spec-draft-model", "control-vector", "log-file",
              "ui-config-file", "log-prompts-dir", "path", "models-dir", "models-preset", "video-ffmpeg-dir",
-             "shard", "mcp-servers-config"}
+             "shard"}
 
 MUST_JOIN = {"model", "mmproj", "model-draft"}
 

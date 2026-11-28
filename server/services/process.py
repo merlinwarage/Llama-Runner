@@ -9,7 +9,7 @@ from bench_panel import resolve_path
 from tkinter import messagebox
 
 from server.args import browse_host, build_args, join_base, server_addr, unquote
-from server.constants import GLOBAL, IS_WIN, NEW_GROUP, NO_WINDOW, OK_RE, PP_RE, TG_RE
+from server.constants import EXE_KEY, GLOBAL, IS_WIN, NEW_GROUP, NO_WINDOW, OK_RE, PP_RE, TG_RE
 from server.netutil import open_url, port_busy
 
 
@@ -25,6 +25,13 @@ class ProcessMixin:
             self.stop(name)
         else:
             self.start(name)
+
+    def server_exe(self, merged):
+        """(as configured, resolved path, overridden): a model's 'server-exe' wins over the Settings path."""
+        own = unquote(merged.get(EXE_KEY, ""))
+        if own:
+            return own, resolve_path(own, self.base_dir()), True
+        return self.s["server_exe"] or "llama-server", resolve_path(self.s["server_exe"], self.app_dir), False
 
     def _fail(self, name, msg):
         self._log(name, msg + "\n", "err")
@@ -44,10 +51,11 @@ class ProcessMixin:
         merged = self.merged(name)
         if r.lines and r.state != "waiting":
             r.lines.append(("\n", None))
-        exe = resolve_path(self.s["server_exe"], self.app_dir)
+        _shown, exe, own = self.server_exe(merged)
         if not os.path.isfile(exe):
-            self._fail(name, f"llama-server not found: {exe}\nSet its path in the Settings tab.")
-            if name == self.selected:
+            where = f"Fix '{EXE_KEY}' for this model (General page)" if own else "Set its path in the Settings tab"
+            self._fail(name, f"llama-server not found: {exe}\n{where}.")
+            if name == self.selected and not own:
                 self.show_tab("settings")
             return
         mp = unquote(merged.get("model", ""))

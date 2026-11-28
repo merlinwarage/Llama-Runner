@@ -8,7 +8,7 @@ from tkinter import filedialog
 from tkinter import messagebox
 
 from server.args import build_args, join_base, unquote
-from server.constants import FALSE, GLOBAL, LEGACY_LOAD, TRUE
+from server.constants import EXE_KEY, FALSE, GLOBAL, LEGACY_LOAD, TRUE
 from server.ini_doc import parse_kv
 from server.settings_store import write_setting
 from server.views.config.spec import INT_KEYS, TRISTATE_FIELDS
@@ -128,7 +128,11 @@ class ConfigFormMixin:
                 lbl.config(text=f"\u21B3 default: {'on' if self.mcp_enabled(base) else 'off'}" if self.mcp_var.get() == "default" else "")
                 continue
             v = self.fvars[key].get().strip() if key in self.fvars else ""
-            lbl.config(text=f"\u21B3 global: {g[key]}" if (not v and key in g and self.selected != GLOBAL) else "")
+            txt = f"\u21B3 global: {g[key]}" if (not v and key in g and self.selected != GLOBAL) else ""
+            if key == EXE_KEY and not v and not txt:
+                dflt = self.s["server_exe"] or "llama-server"
+                txt = "\u21B3 settings: " + (dflt if len(dflt) <= 48 else "\u2026" + dflt[-47:])
+            lbl.config(text=txt)
         for key, lbl in self.adv_hints.items():
             cur = self.advvars[key][1].get().strip()
             lbl.config(text=f"\u21B3 global: {g[key]}" if (not cur and key in g and self.selected != GLOBAL) else "")
@@ -142,14 +146,22 @@ class ConfigFormMixin:
         else:
             merged = dict(g)
             merged.update(self._form_dict())
-            exe = self.s["server_exe"] or "llama-server"
-            real = resolve_path(self.s["server_exe"], self.app_dir)
+            exe, real, _own = self.server_exe(merged)
             self.preview.insert("end", subprocess.list2cmdline([exe] + build_args(merged, self.base_dir(), self.s["extra_args"]) + self.mcp_args(real, merged)[0]))
         self.preview.config(state="disabled")
         self._adv_refresh_headers()
 
     def _browse(self, key):
         cur = unquote(self.fvars[key].get())
+        if key == EXE_KEY:
+            cur = cur or resolve_path(self.s["server_exe"], self.app_dir)
+            init = os.path.dirname(join_base(cur, self.base_dir())) if cur else self.app_dir
+            p = filedialog.askopenfilename(title="Select llama-server executable for this model",
+                                           initialdir=init if os.path.isdir(init) else self.app_dir,
+                                           filetypes=[("Executable", "*.exe"), ("All files", "*.*")])
+            if p:
+                self.fvars[key].set(os.path.normpath(p))
+            return
         init = os.path.dirname(join_base(cur, self.base_dir())) if cur else (self.s.get("gguf_dir") or self.base_dir())
         ft = ([("Jinja template", "*.jinja *.jinja2 *.txt"), ("All files", "*.*")] if key == "chat-template-file"
               else [("GGUF", "*.gguf"), ("All files", "*.*")])
