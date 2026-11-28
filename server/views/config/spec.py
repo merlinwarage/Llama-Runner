@@ -1,6 +1,6 @@
 """views.config.spec (split from server_panel.py)"""
 
-KV_TYPES = ["f32", "f16", "bf16", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl"]
+KV_TYPES = ["f32", "f16", "bf16", "f8_e4m3", "q8_0", "q5_1", "q5_0", "q4_1", "q4_0", "iq4_nl"]
 
 LOAD_MODES = ["auto", "none", "mmap", "mlock", "mmap+mlock", "dio"]  # llama-server --load-mode
 
@@ -84,6 +84,7 @@ fit | c:on,off | Adjust unset arguments to fit in device memory (default on)
 fit-target | t | Target margin per device in MiB, comma-separated (default 1024)
 fit-ctx | t | Minimum ctx size --fit may set (default 4096)
 moe-cache-mib | t | GPU cache MiB for MoE experts kept in CPU (default 0 = off)
+moe-cache-cpu-share | t | Share of MoE cache misses the CPU computes once the cache is full, 0-1 (default 0.00)
 n-cpu-ffn | t | Keep dense FFN weights of the first N layers in CPU
 cpu-moe | f | Keep all MoE weights in CPU
 warmup | b | Warmup run on start (default enabled)
@@ -165,9 +166,12 @@ mtmd-batch-max-tokens | t | Max image tokens per batch when encoding (default 10
 video-fps | t | Target video frame rate (default 4.0)
 video-timestamp-interval | t | Milliseconds between text timestamps (default 5000)
 video-ffmpeg-dir | p:dir | Directory containing ffmpeg and ffprobe
+tts-lang | t | Language (ISO 639-1) for audio generation
+tts-voice | t | Voice for audio generation (model-dependent)
 
 ## Model source & adapters
 model-url | t | Model download URL
+shard | p | Extra GGUF shards for the model, comma-separated, any drive (alias --ple)
 hf-repo | t | Hugging Face repo user/model[:quant]
 hf-file | t | Hugging Face model file (overrides quant in hf-repo)
 hf-token | t | Hugging Face access token
@@ -183,7 +187,7 @@ lookup-cache-static | p | Static lookup cache for lookup decoding
 lookup-cache-dynamic | p | Dynamic lookup cache for lookup decoding
 
 ## Speculative decoding
-spec-type | t | Comma list: none, draft-simple, draft-eagle3, draft-mtp, draft-dflash, draft-dspark, ngram-simple, ngram-map-k, ngram-map-k4v, ngram-mod, ngram-cache
+spec-type | t | Comma list: none, draft-simple, draft-eagle3, draft-mtp, draft-dflash, draft-dspark, draft-dflash2, draft-lilicorr, ngram-simple, ngram-map-k, ngram-map-k4v, ngram-mod, ngram-cache
 spec-draft-model | p | Draft model for speculative decoding
 spec-draft-hf | t | Hugging Face repo for the draft model
 spec-draft-n-max | t | Tokens to draft (default 3)
@@ -195,8 +199,8 @@ spec-draft-sampling | c:greedy,probabilistic | How the draft is sampled
 spec-draft-backend-sampling | b | Offload draft sampling to the backend (default enabled)
 spec-draft-ngl | t | Draft model GPU layers: number, auto or all
 spec-draft-device | t | Devices for the draft model
-spec-draft-type-k | c:f32,f16,bf16,q8_0,q4_0,q4_1,iq4_nl,q5_0,q5_1 | KV cache type K for the draft model
-spec-draft-type-v | c:f32,f16,bf16,q8_0,q4_0,q4_1,iq4_nl,q5_0,q5_1 | KV cache type V for the draft model
+spec-draft-type-k | c:f32,f16,bf16,f8_e4m3,q8_0,q4_0,q4_1,iq4_nl,q5_0,q5_1 | KV cache type K for the draft model
+spec-draft-type-v | c:f32,f16,bf16,f8_e4m3,q8_0,q4_0,q4_1,iq4_nl,q5_0,q5_1 | KV cache type V for the draft model
 spec-draft-threads | t | Draft generation threads
 spec-draft-threads-batch | t | Draft batch/prompt threads
 spec-draft-cpu-mask | t | Draft CPU affinity mask
@@ -220,6 +224,11 @@ spec-ngram-simple-min-hits | t | ngram-simple minimum hits (default 1)
 spec-ngram-map-k-size-n | t | ngram-map-k lookup n-gram length (default 12)
 spec-ngram-map-k-size-m | t | ngram-map-k draft m-gram length (default 48)
 spec-ngram-map-k-min-hits | t | ngram-map-k minimum hits (default 1)
+spec-ngram-map-k4v-size-n | t | ngram-map-k4v lookup n-gram length (default 12)
+spec-ngram-map-k4v-size-m | t | ngram-map-k4v draft m-gram length (default 48)
+spec-ngram-map-k4v-min-hits | t | ngram-map-k4v minimum hits (default 1)
+spec-synth-len | t | Target mean synthetic acceptance length incl. target token (benchmarking only)
+spec-synth-rates | t | Per-position synthetic acceptance probabilities P0,P1,... (benchmarking only)
 
 ## Server, API & security
 embeddings | f | Embedding-only mode (dedicated embedding models)
@@ -244,18 +253,24 @@ ssl-cert-file | p | PEM SSL certificate
 ui-config | t | JSON with default UI settings
 ui-config-file | p | JSON file with default UI settings
 ui-mcp-proxy | b | Experimental MCP CORS proxy (untrusted environments: keep off)
+ui-mcp-proxy-allow-private-urls | f | Let the MCP proxy reach local/LAN addresses (anyone reaching the proxy reaches your network)
+ui-agent | f | Agent mode in Llama Chat with browser-side tools only (no server tools or MCP proxy)
 tools | t | Experimental built-in agent tools (or "all"); keep off in untrusted environments
-tools-runtime | t | Experimental: run tools in docker:<image>, podman:<image> or ssh:<target>
+tools-runtime | t | Experimental: run tools in docker:<image>, podman:<image>, docker-container:<id>, podman-container:<id> or ssh:<target>
+mcp-servers-config | p | Experimental JSON file with MCP server definitions (Cursor format)
 mcp-servers-json | t | Experimental inline MCP server definitions (JSON)
 agent | b | Enable CORS proxy and all built-in tools (untrusted environments: keep off)
+allow-unauthenticated-tools | f | Allow tools/MCP on a non-loopback address without an API key (trusted networks only)
 connect | f | Experimental peer-to-peer tunnel via llama-connect
 connect-code | t | 40-character code for connect
 props | f | Allow changing global properties via POST /props
 slots | b | Slots monitoring endpoint (default enabled)
 media-path | p:dir | Directory for local media files (file:// URLs)
+media-allow-private-urls | f | Allow http(s) media URLs pointing to local or private addresses
 models-dir | p:dir | Router mode: directory containing models
 models-preset | p | Router mode: INI file with model presets
 models-max | t | Router mode: max models loaded at once (default 4, 0 = unlimited)
+models-memory-margin | t | Router mode: MiB of device memory to keep free per device; unloads LRU models (default 0 = off)
 models-autoload | b | Router mode: automatically load models
 
 ## Logging

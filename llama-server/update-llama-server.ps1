@@ -3,7 +3,13 @@ $Name        = "llama.cpp"                         # label + state-file name
 $Repo        = "ggml-org/llama.cpp"    # owner/repo
 $InstallDir  = $PSScriptRoot                    # where files are extracted
 $TagRegex    = '^b\d+$'                         # only consider tags matching this
+
+# CUDA12
+#$MainRegex 	 = '^llama-.*-bin-win-cuda-(?<cuda>12\.\d+)-x64\.zip$'
+
+# CUDA latest
 $MainRegex   = '^llama-.*-bin-win-cuda-(?<cuda>\d+\.\d+)-x64\.zip$'
+
 $CudartRegex = '^cudart-llama-bin-win-cuda-{cuda}-x64\.zip$'   # '' = no runtime package
                                                 # {cuda} is replaced by the (?<cuda>...) group captured from $MainRegex
 $CudartFallbackToOlder = $true                  # take cudart from an older release if the chosen one lacks it
