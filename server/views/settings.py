@@ -1,13 +1,23 @@
 """Settings tab (split from server_panel.py)"""
 import os
+import queue
+import re
 import shlex
 import subprocess
+import threading
 import tkinter as tk
 from bench_panel import resolve_path
 from tkinter import filedialog
 from tkinter import messagebox
+from tkinter import ttk
 
+from server.constants import IS_WIN, NO_WINDOW
 from server.settings_store import write_setting
+from server.widgets.tooltip import Tooltip
+
+UPD_IDLE, UPD_BUSY = "↻ Update llama-server", "↻ Updating…"
+UPD_STEP_RE = re.compile(r"^\[(\d+)/(\d+)\]\s*(.*?)\.*$")                      # "[3/4] Main binaries..."
+UPD_DL_RE = re.compile(r"Downloading\.\.\.\s*(\d+)%\s*\((.*)\)")             # "Downloading... 45% (159,5 / 354,4 MB)"
 
 
 class SettingsMixin:
@@ -45,9 +55,17 @@ class SettingsMixin:
         bar = tk.Frame(page, bg=T["bg"])
         bar.grid(row=1, column=0, sticky="ew", padx=18, pady=12)
         self.Btn(bar, "\U0001F4BE Apply & save", self.apply_settings, T["accent_bg"], "#388bfd", fg="white", font=F["bold"]).pack(side="left")
-        self.Btn(bar, "\u21BB Update llama-server", self._update_llama_server, T["panel"], T["hover"], font=F["ui"]).pack(side="left", padx=(6, 0))
+        self.upd_btn = self.Btn(bar, UPD_IDLE, self._update_llama_server, T["panel"], T["hover"], font=F["ui"])
+        self.upd_btn.pack(side="left", padx=(6, 0))
         self.llama_version_lbl = tk.Label(bar, text="v" + self._read_llama_version(), bg=T["bg"], fg=T["warn"], font=F["small"])
-        self.llama_version_lbl.pack(side="left", padx=(6, 0))      
+        self.llama_version_lbl.pack(side="left", padx=(6, 0))
+        ttk.Style(self).configure("Upd.Horizontal.TProgressbar", troughcolor=T["panel"], background=T["accent_bg"],
+                                  bordercolor=T["border"], lightcolor=T["accent_bg"], darkcolor=T["accent_bg"], thickness=8)
+        self.upd_bar = ttk.Progressbar(bar, style="Upd.Horizontal.TProgressbar", length=180, maximum=100)
+        self.upd_status = tk.Label(bar, text="", bg=T["bg"], fg=T["muted"], font=F["small"], anchor="w")
+        self.upd_status.pack(side="left", padx=(10, 0))
+        self.upd_tip = Tooltip([self.upd_status], T, F["mono_s"], wrap=900)
+        self._upd_proc, self._upd_hide_job = None, None
 
         tk.Label(page, justify="left", anchor="w", bg=T["bg"], fg=T["muted"], font=F["small"], text=("Shortcuts:")).grid(row=2, column=0, sticky="w", padx=18, pady=(4, 0))
 
@@ -133,24 +151,126 @@ class SettingsMixin:
         except OSError:
             return ""
 
-    def _refresh_llama_version(self, attempts=0):
-        v = self._read_llama_version()
-        if v:
-            self.llama_version_lbl.config(text="v" + v)
-        if v and v != self._last_llama_version:
-            self._last_llama_version = v
-            self.flash("llama-server updated to " + v)
-        elif attempts < 40:
-            self.after(3000, lambda a=attempts + 1: self._refresh_llama_version(a))
+    # --- llama-server update: runs the script hidden and turns its output into a progress bar + status line ---
+
+    def updating(self):
+        return self._upd_proc is not None and self._upd_proc.poll() is None
 
     def _update_llama_server(self):
-        self._last_llama_version = self._read_llama_version()
-        ps_cmd = (
-            f'powershell -ExecutionPolicy Bypass -File "{os.path.join(self.app_dir, "llama-server", "update-llama-server.ps1")}"'
-        )
+        if self.updating():
+            return
+        script = os.path.join(self.app_dir, "llama-server", "update-llama-server.ps1")
+        if not os.path.isfile(script):
+            messagebox.showerror("Update failed", f"Update script not found:\n{script}")
+            return
+        cmd = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script]
         try:
-            subprocess.Popen(ps_cmd, shell=True, creationflags=subprocess.CREATE_NEW_CONSOLE)
-            self.flash("Update started (check console)")
-            self.after(3000, self._refresh_llama_version)
-        except Exception as e:
+            proc = subprocess.Popen(cmd, cwd=os.path.dirname(script), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+        except OSError as e:
             messagebox.showerror("Update failed", str(e))
+            return
+        self._upd_proc, self._upd_q, self._upd_log, self._upd_step = proc, queue.Queue(), [], ""
+        self._upd_before = self._read_llama_version()
+        if self._upd_hide_job:
+            self.after_cancel(self._upd_hide_job)
+            self._upd_hide_job = None
+        self.upd_btn.config(text=UPD_BUSY, cursor="watch")
+        self.upd_tip.text = ""
+        self._upd_show("starting…", None)
+        threading.Thread(target=self._upd_reader, args=(proc, self._upd_q), daemon=True).start()
+        self.after(100, self._upd_poll)
+
+    @staticmethod
+    def _upd_reader(proc, q):
+        enc = "oem" if IS_WIN else "utf-8"         # Windows PowerShell writes redirected output in the OEM code page
+        try:
+            for raw in iter(proc.stdout.readline, b""):
+                q.put(raw.decode(enc, "replace").rstrip("\r\n"))
+        except Exception:
+            pass
+        q.put(None)
+
+    def _upd_show(self, text, pct, color=None):
+        """pct: 0-100 = determinate bar, None = busy (indeterminate), False = hide the bar."""
+        if pct is False:
+            self.upd_bar.stop()
+            self.upd_bar.pack_forget()
+        else:
+            if not self.upd_bar.winfo_ismapped():
+                self.upd_bar.pack(side="left", padx=(12, 0), before=self.upd_status)
+            if pct is None:
+                if str(self.upd_bar.cget("mode")) != "indeterminate":
+                    self.upd_bar.config(mode="indeterminate")
+                    self.upd_bar.start(15)
+            else:
+                if str(self.upd_bar.cget("mode")) != "determinate":
+                    self.upd_bar.stop()
+                    self.upd_bar.config(mode="determinate")
+                self.upd_bar["value"] = pct
+        self.upd_status.config(text=text, fg=color or self.T["muted"])
+
+    def _upd_poll(self):
+        try:
+            for _ in range(200):
+                line = self._upd_q.get_nowait()
+                if line is None:
+                    self._upd_finish(self._upd_proc.wait())
+                    return
+                self._upd_line(line)
+        except queue.Empty:
+            pass
+        self.after(100, self._upd_poll)
+
+    def _upd_line(self, line):
+        s = line.strip()
+        if not s:
+            return
+        self._upd_log = (self._upd_log + [line.rstrip()])[-40:]
+        self.upd_tip.text = "\n".join(self._upd_log)
+        sep = "  ·  "
+        m = UPD_STEP_RE.match(s)
+        if m:
+            self._upd_step = f"{m.group(1)}/{m.group(2)}  {m.group(3)}"
+            self._upd_show(self._upd_step, None)
+            return
+        m = UPD_DL_RE.search(s)
+        if m:
+            self._upd_show(f"{self._upd_step}{sep}downloading {m.group(1)}%  ({m.group(2)})", int(m.group(1)))
+        elif s.startswith("Extracting"):
+            self._upd_show(f"{self._upd_step}{sep}extracting…", None)
+        elif line.startswith("   "):                      # the script's indented detail lines
+            self._upd_show(f"{self._upd_step}{sep}{s}", None)
+
+    def _upd_error(self, limit=160):
+        """The script's error message: PowerShell prints it as '<script>.ps1 : msg', wrapped over several lines."""
+        log = self._upd_log
+        i = next((i for i, ln in enumerate(log) if ".ps1 : " in ln), None)
+        if i is None:
+            err = next((ln.strip() for ln in reversed(log) if not ln.lstrip().startswith(("+", "At "))), "")
+        else:
+            parts = [log[i].split(".ps1 : ", 1)[1]]
+            for ln in log[i + 1:]:
+                if ln.lstrip().startswith(("+", "At ")):
+                    break
+                parts.append(ln.strip())
+            err = "".join(parts)
+        return err if len(err) <= limit else err[:limit - 1] + "…"
+
+    def _upd_finish(self, code):
+        self._upd_proc = None
+        self.upd_btn.config(text=UPD_IDLE, cursor="hand2")
+        ver = self._read_llama_version()
+        if ver:
+            self.llama_version_lbl.config(text="v" + ver)
+        if code == 0:
+            msg = f"updated to {ver}" if ver and ver != self._upd_before else f"already up to date ({ver or '?'})"
+            self._upd_show("✓ " + msg, 100, self.T["ok"])
+            self.flash("llama-server " + msg)
+            self._upd_hide_job = self.after(5000, lambda: self.upd_bar.pack_forget())
+            return
+        err = self._upd_error()
+        if self.running_count():
+            err += "  (a server is running: stop it and retry if its files were locked)"
+        self._upd_show(f"✗ update failed (exit {code}): {err}  – hover for the log", False, self.T["err"])
+        self.flash("llama-server update failed", self.T["err"])

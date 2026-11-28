@@ -43,6 +43,7 @@ if (-not (Test-Path $InstallDir)) { New-Item -ItemType Directory -Path $InstallD
 function Expand-ZipFlat {
     param([Parameter(Mandatory)][string]$ZipPath)
     Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Write-Host "   Extracting..." -ForegroundColor Gray
     $Zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
     try {
         foreach ($Entry in $Zip.Entries) {
@@ -58,12 +59,31 @@ function Expand-ZipFlat {
 function Download-File {
     param([Parameter(Mandatory)][string]$Url, [Parameter(Mandatory)][string]$OutPath)
     if (Test-Path $OutPath) { Remove-Item $OutPath -Force }
-    $Client = [System.Net.WebClient]::new()
+    $Req = [System.Net.HttpWebRequest]::Create($Url)
+    $Req.UserAgent = $UA
+    $Resp = $Req.GetResponse()
     try {
-        $Client.Headers.Add("User-Agent", $UA)
-        Write-Host "   Downloading..." -ForegroundColor Gray
-        $Client.DownloadFile($Url, $OutPath)
-    } finally { $Client.Dispose() }
+        $Total = $Resp.ContentLength
+        $In  = $Resp.GetResponseStream()
+        $Out = [System.IO.File]::Create($OutPath)
+        try {
+            # "Downloading... NN% (x / y MB)" every 5%: read by the app's Settings page for its progress bar
+            $Buf = New-Object byte[] (1MB)
+            $Got = 0L; $Next = 0
+            if ($Total -le 0) { Write-Host "   Downloading..." -ForegroundColor Gray }
+            while (($N = $In.Read($Buf, 0, $Buf.Length)) -gt 0) {
+                $Out.Write($Buf, 0, $N)
+                $Got += $N
+                if ($Total -gt 0) {
+                    $Pct = [int][math]::Floor($Got * 100 / $Total)
+                    if ($Pct -ge $Next) {
+                        Write-Host ("   Downloading... {0}% ({1:N1} / {2:N1} MB)" -f $Pct, ($Got / 1MB), ($Total / 1MB)) -ForegroundColor Gray
+                        $Next = $Pct - ($Pct % 5) + 5
+                    }
+                }
+            }
+        } finally { $Out.Dispose(); $In.Dispose() }
+    } finally { $Resp.Dispose() }
 }
 
 Write-Host "[1/4] Looking for the latest $Name Windows release..." -ForegroundColor Cyan

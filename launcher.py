@@ -6,7 +6,7 @@ import tkinter.font as tkfont
 from bench_panel import BenchPanel
 from server_panel import ServerPanel
 
-VERSION = "v9.9.0"
+VERSION = "v10.0.0"
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 LOG = os.path.join(APP_DIR, "runner.log")
 
@@ -185,6 +185,9 @@ class App(tk.Tk):
             pass
 
     def on_close(self):
+        if self.srv.updating() and not messagebox.askyesno(
+                "Update running", "llama-server is being updated.\nQuitting now can leave a half-installed build. Quit anyway?"):
+            return
         n = self.srv.running_count()
         if n and self.srv.s.get("stop_on_exit", "1") == "1":
             if not messagebox.askyesno("Server running", "A llama-server process is still running.\nStop it and exit?"):
