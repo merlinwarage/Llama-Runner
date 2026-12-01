@@ -13,7 +13,7 @@ from tkinter import messagebox, ttk
 from urllib.parse import quote
 
 from server.agents.hub import AgentHub, tool_name
-from server.agents.store import WorkflowStore, runner_key, slug
+from server.agents.store import MAX_ROUNDS, WorkflowStore, link_opts, runner_key, slug
 from server.args import browse_host, server_addr, unquote
 from server.constants import GLOBAL
 from server.netutil import open_url
@@ -222,7 +222,10 @@ class GraphMixin:
             "• ＋ Add agent places a model from models.ini as a node. The same model can be added several times "
             "with different roles: those nodes share one llama-server unless 'Dedicated instance' is on.\n\n"
             "• Drag from a node's right ● connector onto another node: the first may delegate tasks to the second. "
-            "Several connections per node are fine; a connection back lets an agent consult the caller.\n\n"
+            "Several connections per node are fine.\n\n"
+            "• Click a connection to set its mode: Tool (the agent decides when to call), Pipe (the result always goes on) "
+            "or Review (the target checks the result until it approves). Pipe and Review do not depend on the model "
+            "choosing to call a tool, so they suit small models.\n\n"
             "• ★ Main is the model you chat with (Chat (main) opens its WebUI). Its server gets an 'agents' MCP server "
             "with one ask_<agent> tool per connection. Enable those tools in the WebUI if it asks.\n\n"
             "• Agents do not see your chat: each call is a fresh conversation with that node's system prompt.\n\n"
@@ -269,7 +272,95 @@ class GraphMixin:
             fr.pack(fill="x", pady=(6, 0))
             for text, cmd in row:
                 self.Btn(fr, text, cmd, T["panel2"], T["hover"], font=F["small"], padx=8, pady=4).pack(side="left", padx=(0, 4))
+        self._build_edge_form(ins)
         return ins
+
+    def _build_edge_form(self, ins):
+        """Inspector for a selected connection: how a -> b is used."""
+        T, F = self.T, self.F
+        ef = self.g_eform = tk.Frame(ins, bg=T["panel"])
+        self.g_etitle = tk.Label(ef, text="", bg=T["panel"], fg=T["text"], font=F["bold"], anchor="w", justify="left", wraplength=290)
+        self.g_etitle.pack(fill="x", pady=(8, 6))
+        tk.Label(ef, text="MODE", bg=T["panel"], fg=T["muted"], font=F["small_b"], anchor="w").pack(fill="x", pady=(4, 2))
+        self.gv_mode = tk.StringVar(value="tool")
+        self.g_mode_texts = {}
+        for mode, title in (("tool", "Tool"), ("pipe", "Pipe"), ("review", "Review")):
+            tk.Radiobutton(ef, text=title, value=mode, variable=self.gv_mode, command=self._g_apply_link, bg=T["panel"], fg=T["text"],
+                           selectcolor=T["panel2"], activebackground=T["panel"], activeforeground=T["text"], font=F["bold"],
+                           bd=0, highlightthickness=0, cursor="hand2", anchor="w").pack(fill="x")
+            self.g_mode_texts[mode] = tk.Label(ef, text="", bg=T["panel"], fg=T["muted"], font=F["small"], anchor="w",
+                                               justify="left", wraplength=270)
+            self.g_mode_texts[mode].pack(fill="x", padx=(22, 0), pady=(0, 6))
+        rv = self.g_review_box = tk.Frame(ef, bg=T["panel"])
+        tk.Label(rv, text="APPROVE WORD", bg=T["panel"], fg=T["muted"], font=F["small_b"], anchor="w").grid(row=0, column=0, sticky="w")
+        tk.Label(rv, text="MAX ROUNDS", bg=T["panel"], fg=T["muted"], font=F["small_b"], anchor="w").grid(row=0, column=1, sticky="w",
+                                                                                                           padx=(10, 0))
+        self.gv_approve, self.gv_rounds = tk.StringVar(), tk.StringVar()
+        ent = self._entry(rv, self.gv_approve, width=16)
+        ent.grid(row=1, column=0, sticky="ew", ipady=3)
+        for ev in ("<Return>", "<FocusOut>"):
+            ent.bind(ev, lambda e: self._g_apply_link())
+        sp = tk.Spinbox(rv, from_=1, to=MAX_ROUNDS, textvariable=self.gv_rounds, width=5, command=self._g_apply_link, bg=T["panel"],
+                        fg=T["text"], buttonbackground=T["panel2"], insertbackground=T["text"], relief="flat", font=F["ui"],
+                        highlightthickness=1, highlightbackground=T["border"], highlightcolor=T["accent"])
+        sp.grid(row=1, column=1, sticky="w", padx=(10, 0), ipady=2)
+        for ev in ("<Return>", "<FocusOut>"):
+            sp.bind(ev, lambda e: self._g_apply_link())
+        self.g_ehint = tk.Label(ef, text="", bg=T["panel"], fg=T["warn"], font=F["small"], anchor="w", justify="left", wraplength=290)
+        self.g_ehint.pack(fill="x", pady=(10, 0), side="bottom")
+        self.Btn(ef, "\U0001F5D1 Delete connection", self._g_delete_sel, T["panel2"], "#3b1d1f", fg=T["err"], font=F["small"],
+                 padx=8, pady=4).pack(anchor="w", pady=(12, 0), side="bottom")
+
+    def _g_sel_edge(self):
+        if not (self.g_sel and self.g_sel[0] == "edge"):
+            return None
+        a, b = self.g_sel[1]
+        wf = self.wstore.wf()
+        return (a, b) if [a, b] in wf["edges"] else None
+
+    def _g_load_edge(self):
+        e = self._g_sel_edge()
+        if not e:
+            return
+        a, b = e
+        wf = self.wstore.wf()
+        an, bn = wf["nodes"][a]["name"], wf["nodes"][b]["name"]
+        o = link_opts(wf, a, b)
+        self._g_loading = True
+        self.g_etitle.config(text=f"{an}  →  {bn}")
+        self.gv_mode.set(o["mode"])
+        self.gv_approve.set(o["approve"])
+        self.gv_rounds.set(str(o["rounds"]))
+        self._g_loading = False
+        self.g_mode_texts["tool"].config(text=f"{an} gets an {tool_name(wf['nodes'][b])} tool and decides itself when to use it.")
+        self.g_mode_texts["pipe"].config(text=f"{an}'s finished result always goes to {bn}; {bn}'s output is what {an}'s caller gets.")
+        self.g_mode_texts["review"].config(text=f"{bn} always checks {an}'s result. Unless {bn} answers with the approve word, "
+                                                f"{an} gets the notes and revises, up to the max rounds. The caller gets {an}'s final result.")
+        if o["mode"] == "review":
+            self.g_review_box.pack(fill="x", pady=(2, 0), after=self.g_mode_texts["review"])
+        else:
+            self.g_review_box.pack_forget()
+        hint = ""
+        if o["mode"] != "tool" and wf["main"] == a:
+            hint = (f"{an} is the main node. Pipe and Review run only when the hub runs {an} as an agent, "
+                    "not while you chat with it directly. Use them between agents.")
+        self.g_ehint.config(text=hint)
+
+    def _g_apply_link(self):
+        e = self._g_sel_edge()
+        if not e or self._g_loading:
+            return
+        try:
+            rounds = int(self.gv_rounds.get())
+        except ValueError:
+            rounds = None
+        kw = {"mode": self.gv_mode.get(), "approve": self.gv_approve.get().strip()}
+        if rounds:
+            kw["rounds"] = rounds
+        self.wstore.set_link(*e, **kw)
+        self._g_save()
+        self._g_load_edge()
+        self._g_draw()
 
     # ------------------------------------------------------------------ helpers
     def _g_node(self, nid):
@@ -333,9 +424,21 @@ class GraphMixin:
             dx = max(50, (x2 - x1) / 2) if x2 >= x1 else 70 + min(90, (x1 - x2) / 6)
             active = self.g_active.get((name, a, b), 0) > 0
             sel = self.g_sel == ("edge", (a, b))
-            col = T["warn"] if sel else T["accent"] if active else "#4b5563"
+            o = link_opts(wf, a, b)
+            base = {"tool": "#4b5563", "pipe": "#2f6f4a", "review": "#7a5a1e"}[o["mode"]]
+            col = T["warn"] if sel else T["accent"] if active else base
+            etag = ("edge", f"e:{a}>{b}")
             c.create_line(x1, y1, x1 + dx, y1, x2 - dx, y2, x2, y2, smooth=True, splinesteps=30, arrow="last",
-                          arrowshape=(10, 12, 4), width=3 if (active or sel) else 2, fill=col, tags=("edge", f"e:{a}>{b}"))
+                          arrowshape=(10, 12, 4), width=3 if (active or sel) else 2, fill=col, tags=etag,
+                          dash=(6, 4) if o["mode"] == "review" else None)
+            if o["mode"] != "tool":
+                # label at the curve's midpoint (cubic Bezier, t = 0.5); also a bigger click target
+                mx, my = (x1 + 3 * (x1 + dx) + 3 * (x2 - dx) + x2) / 8, (y1 + 3 * y1 + 3 * y2 + y2) / 8
+                text = "pipe" if o["mode"] == "pipe" else f"review ×{o['rounds']}"
+                t_id = c.create_text(mx, my, text=text, fill=T["warn"] if sel else T["text"], font=F["small"], tags=etag)
+                x0, y0, x9, y9 = c.bbox(t_id)
+                bg = _rrect(c, x0 - 6, y0 - 2, x9 + 6, y9 + 2, 6, fill=T["panel2"], outline=col, tags=etag)
+                c.tag_raise(t_id, bg)
         for nid, n in nodes.items():
             x, y = n["x"], n["y"]
             tag = ("node", f"n:{nid}")
@@ -471,6 +574,13 @@ class GraphMixin:
         self.g_sel = sel
         n = self._g_sel_node()
         self.g_form_nid = n["id"] if n else None
+        self.g_eform.pack_forget()
+        if self._g_sel_edge():
+            self.g_form.pack_forget()
+            self.g_help.pack_forget()
+            self.g_eform.pack(fill="both", expand=True, padx=14, pady=(4, 12))
+            self._g_load_edge()
+            return
         if not n:
             self.g_form.pack_forget()
             self.g_help.pack(fill="both", expand=True, padx=14, pady=12)
@@ -494,12 +604,23 @@ class GraphMixin:
         if not n:
             return
         wf = self.wstore.wf()
-        calls = [wf["nodes"][b]["name"] for a, b in wf["edges"] if a == n["id"]]
-        callers = [wf["nodes"][a]["name"] for a, b in wf["edges"] if b == n["id"]]
+        out = {"tool": [], "pipe": [], "review": []}
+        for a, b in wf["edges"]:
+            if a == n["id"]:
+                out[link_opts(wf, a, b)["mode"]].append(wf["nodes"][b]["name"])
+        callers = [wf["nodes"][a]["name"] for a, b in wf["edges"] if b == n["id"] and link_opts(wf, a, b)["mode"] == "tool"]
         r = self._g_runner(n)
         run = f"running on :{r.port}" if r and r.alive() else "not running"
-        self.g_status.config(text=f"Server: {runner_key(n)} – {run}\n"
-                                  f"Can call: {', '.join(calls) or 'nobody'}\nCalled by: {', '.join(callers) or 'nobody'}")
+        lines = [f"Server: {runner_key(n)} – {run}", f"Can call: {', '.join(out['tool']) or 'nobody'}"]
+        if out["review"]:
+            lines.append(f"Reviewed by: {', '.join(out['review'])}")
+        if out["pipe"]:
+            lines.append(f"Passes result to: {', '.join(out['pipe'])}")
+        lines.append(f"Called by: {', '.join(callers) or 'nobody'}")
+        if wf["main"] == n["id"]:
+            lines.append("Main: when you chat with it, set this system prompt in your chat client (WebUI Settings or the "
+                         "external client); here it applies only when another agent calls it.")
+        self.g_status.config(text="\n".join(lines))
 
     def _g_queue_save(self):
         if self._g_loading or not self._g_form_node():
@@ -641,7 +762,7 @@ class GraphMixin:
         self.clipboard_clear()
         self.clipboard_append(json.dumps(cfg, indent=2))
         wf = self.wstore.wf()
-        if not any(a == n["id"] for a, _b in wf["edges"]):
+        if not any(a == n["id"] and link_opts(wf, a, b)["mode"] == "tool" for a, b in wf["edges"]):
             self.flash(f"Copied, but '{n['name']}' has no outgoing connections, so the client will see no tools", self.T["warn"])
         else:
             self.flash(f"MCP config ({kind}) for '{n['name']}' copied: the client gets its ask_<agent> tools")
@@ -831,8 +952,10 @@ class GraphMixin:
         k = (ev["wf"], ev["from"], ev["to"])
         if ev["kind"] == "start":
             self.g_active[k] = self.g_active.get(k, 0) + 1
-            self._g_activity([(ts, "muted"), (f"{nm(ev['from'])} → {nm(ev['to'])}  ", "call"), (_short(ev["text"], 600), None)])
+            via = f"[{ev['via']}] " if ev.get("via") else ""
+            self._g_activity([(ts, "muted"), (f"{nm(ev['from'])} → {nm(ev['to'])} {via} ", "call"), (_short(ev["text"], 600), None)])
         else:
             self.g_active[k] = max(0, self.g_active.get(k, 0) - 1)
-            self._g_activity([(ts, "muted"), (f"{nm(ev['to'])} → {nm(ev['from'])}  ", "err" if ev["error"] else "ok"),
+            via = f"[{ev['via']}] " if ev.get("via") else ""
+            self._g_activity([(ts, "muted"), (f"{nm(ev['to'])} → {nm(ev['from'])} {via} ", "err" if ev["error"] else "ok"),
                               (("✗" if ev["error"] else "✓") + f" {ev['secs']:.1f}s  ", "muted"), (_short(ev["text"], 600), None)])

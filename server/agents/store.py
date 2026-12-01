@@ -1,4 +1,4 @@
-"""Workflow graphs (agent nodes + who-can-call-whom edges), persisted as config/workflows.json."""
+"""Workflow graphs (agent nodes + connections a -> b with a mode), persisted as config/workflows.json."""
 import copy
 import json
 import os
@@ -17,8 +17,31 @@ def runner_key(node):
     return f"{node['model']}#{node['id']}" if node.get("dedicated") else node["model"]
 
 
+MODES = ("tool", "pipe", "review")  # how a connection a -> b is used, see link_opts()
+DEFAULT_APPROVE, DEFAULT_ROUNDS, MAX_ROUNDS = "APPROVED", 3, 10
+
+
 def _empty():
-    return {"main": None, "nodes": {}, "edges": []}
+    return {"main": None, "nodes": {}, "edges": [], "links": {}}
+
+
+def link_key(a, b):
+    return f"{a}>{b}"
+
+
+def link_opts(wf, a, b):
+    """Options of connection a -> b:
+    mode 'tool'   - a gets an ask_<b> tool and decides itself when to call it (default)
+         'pipe'   - a's final result is always passed to b; b's output replaces it
+         'review' - b always checks a's result; unless b answers with the approve word, a revises (max rounds)
+    """
+    o = dict((wf.get("links") or {}).get(link_key(a, b)) or {})
+    mode = o.get("mode") if o.get("mode") in MODES else "tool"
+    try:
+        rounds = max(1, min(MAX_ROUNDS, int(o.get("rounds", DEFAULT_ROUNDS))))
+    except (TypeError, ValueError):
+        rounds = DEFAULT_ROUNDS
+    return {"mode": mode, "approve": str(o.get("approve") or DEFAULT_APPROVE).strip() or DEFAULT_APPROVE, "rounds": rounds}
 
 
 class WorkflowStore:
@@ -55,6 +78,10 @@ class WorkflowStore:
                                      "dedicated": bool(n.get("dedicated")),
                                      "x": int(n.get("x", 60)), "y": int(n.get("y", 60))}
         out["edges"] = [[a, b] for a, b in (wf.get("edges") or []) if a in out["nodes"] and b in out["nodes"] and a != b]
+        for a, b in out["edges"]:
+            o = link_opts(wf, a, b)
+            if o["mode"] != "tool":
+                out["links"][link_key(a, b)] = o
         out["main"] = wf.get("main") if wf.get("main") in out["nodes"] else None
         return out
 
@@ -136,6 +163,7 @@ class WorkflowStore:
         with self.lock:
             wf["nodes"].pop(nid, None)
             wf["edges"] = [e for e in wf["edges"] if nid not in e]
+            wf["links"] = {k: v for k, v in wf.get("links", {}).items() if nid not in k.split(">")}
             if wf["main"] == nid:
                 wf["main"] = next(iter(wf["nodes"]), None)
 
@@ -154,3 +182,14 @@ class WorkflowStore:
     def delete_edge(self, a, b):
         with self.lock:
             self.wf()["edges"] = [e for e in self.wf()["edges"] if e != [a, b]]
+            self.wf().setdefault("links", {}).pop(link_key(a, b), None)
+
+    def set_link(self, a, b, **kw):
+        wf = self.wf()
+        k = link_key(a, b)
+        with self.lock:
+            links = wf.setdefault("links", {})
+            links[k] = dict(link_opts(wf, a, b), **kw)
+            links[k] = link_opts(wf, a, b)  # normalise values
+            if links[k]["mode"] == "tool":
+                links.pop(k)  # tool is the default: no entry needed

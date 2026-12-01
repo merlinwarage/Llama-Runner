@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 from server.agents import mcp_proto
-from server.agents.store import slug
+from server.agents.store import link_opts, slug
 
 MAX_DEPTH = 4          # main -> a -> b -> c -> d; deeper agents get no tools
 MAX_STEPS = 10         # tool-call rounds per agent before it is cut off
@@ -37,6 +37,13 @@ class _Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+def approved(verdict, word):
+    """True when the first non-empty line of a review contains the approve word (and does not negate it)."""
+    first = next((ln for ln in (verdict or "").splitlines() if ln.strip()), "").lower()
+    w = word.lower()
+    return w in first and not re.search(r"\bnot\s+" + re.escape(w), first)
+
+
 def tool_name(node):
     return "ask_" + (slug(node["name"]) or node["id"])
 
@@ -44,8 +51,8 @@ def tool_name(node):
 def tools_for(wf, nid):
     out = []
     for a, b in wf["edges"]:
-        if a != nid or b not in wf["nodes"]:
-            continue
+        if a != nid or b not in wf["nodes"] or link_opts(wf, a, b)["mode"] != "tool":
+            continue  # pipe / review connections run automatically, they are not tools
         t = wf["nodes"][b]
         desc = f"Delegate a task to the agent '{t['name']}' (model {t['model']})."
         if t.get("description"):
@@ -187,33 +194,88 @@ class AgentHub:
 
     # ---- delegation ----
     def call_tool(self, wf_name, wf, caller, name, args, depth):
-        """Returns (text, is_error)."""
-        target = next((b for a, b in wf["edges"] if a == caller and b in wf["nodes"] and tool_name(wf["nodes"][b]) == name), None)
+        """A tool call from `caller` (the model chose it). Returns (text, is_error)."""
+        target = next((b for a, b in wf["edges"] if a == caller and b in wf["nodes"] and link_opts(wf, a, b)["mode"] == "tool"
+                       and tool_name(wf["nodes"][b]) == name), None)
         if not target:
             return f"Unknown tool '{name}' for this agent.", True
         task = args.get("task") if isinstance(args, dict) else None
         if not task:
             return "Missing 'task' argument.", True
+        return self._delegate(wf_name, wf, caller, target, str(task), depth)
+
+    def _delegate(self, wf_name, wf, caller, target, task, depth, via=None):
+        """Run `target` on `task` with start/end events for the graph. Returns (text, is_error)."""
         cid = next(self._ids)
         t0 = time.time()
-        self.on_event({"kind": "start", "id": cid, "wf": wf_name, "from": caller, "to": target, "text": task})
+        self.on_event({"kind": "start", "id": cid, "wf": wf_name, "from": caller, "to": target, "text": task, "via": via})
         try:
-            text, err = self.run_agent(wf_name, wf, target, str(task), depth)
+            text, err = self.run_agent(wf_name, wf, target, task, depth)
         except Exception as e:
             text, err = f"Agent '{wf['nodes'][target]['name']}' failed: {e}", True
         self.on_event({"kind": "end", "id": cid, "wf": wf_name, "from": caller, "to": target, "text": text,
-                       "error": err, "secs": time.time() - t0})
+                       "error": err, "secs": time.time() - t0, "via": via})
         return text, err
 
     def run_agent(self, wf_name, wf, nid, task, depth):
+        """Run one agent on a task, then its automatic (pipe / review) connections in graph order."""
         node = wf["nodes"][nid]
         ep = self.endpoint(node)
         if not ep:
             return f"Agent '{node['name']}' is not running. Start it in LlamaRunner's graph view.", True
-        host, port = ep
         tools = tools_for(wf, nid) if depth < MAX_DEPTH else []
         system = node.get("system_prompt", "").strip() or f"You are '{node['name']}', a helpful agent. Complete the task you are given."
         messages = [{"role": "system", "content": system + self._protocol_note(tools)}, {"role": "user", "content": task}]
+        result, err = self._loop(wf_name, wf, nid, ep, messages, tools, depth)
+        if err or depth >= MAX_DEPTH:
+            return result, err
+        for a, b in wf["edges"]:
+            if a != nid or b not in wf["nodes"]:
+                continue
+            o = link_opts(wf, a, b)
+            if o["mode"] == "pipe":
+                out, e = self._delegate(wf_name, wf, nid, b, self._pipe_text(node, task, result), depth + 1, via="pipe")
+                if e:
+                    return f"{result}\n\n(Passing the result to '{wf['nodes'][b]['name']}' failed: {out})", False
+                result = out
+            elif o["mode"] == "review":
+                result = self._review(wf_name, wf, nid, b, o, task, result, messages, ep, tools, depth)
+        return result, False
+
+    def _review(self, wf_name, wf, nid, rid, o, task, result, messages, ep, tools, depth):
+        """Reviewer `rid` checks the result; the agent revises in the same conversation until approved or out of rounds."""
+        node, reviewer, word, rounds = wf["nodes"][nid], wf["nodes"][rid]["name"], o["approve"], o["rounds"]
+        for r in range(1, rounds + 1):
+            verdict, e = self._delegate(wf_name, wf, nid, rid, self._review_text(node, task, result, word), depth + 1,
+                                        via=f"review {r}/{rounds}")
+            if e:
+                return f"{result}\n\n(Review by '{reviewer}' failed: {verdict})"
+            if approved(verdict, word):
+                return result
+            if r == rounds:
+                return f"{result}\n\n(Not approved by '{reviewer}' after {rounds} round(s). Last review:\n{verdict})"
+            messages.append({"role": "user", "content": f"'{reviewer}' reviewed your result and found problems:\n\n{verdict}\n\n"
+                                                        "Fix them and reply with your complete, revised result."})
+            result, e = self._loop(wf_name, wf, nid, ep, messages, tools, depth)
+            if e:
+                return result
+        return result
+
+    @staticmethod
+    def _pipe_text(node, task, result):
+        return (f"Task given to '{node['name']}':\n{task}\n\nResult from '{node['name']}':\n{result}\n\n"
+                "Do your part with this result.")
+
+    @staticmethod
+    def _review_text(node, task, result, word):
+        return (f"Review the result below.\n\nTask given to '{node['name']}':\n{task}\n\nResult from '{node['name']}':\n{result}\n\n"
+                f"If the result fully and correctly completes the task, reply with {word} on the first line, optionally "
+                f"followed by short remarks. Otherwise do not write {word}: list the concrete problems that must be fixed.")
+
+    def _loop(self, wf_name, wf, nid, ep, messages, tools, depth):
+        """Chat until the agent answers without tool calls; appends to `messages`. Returns (text, is_error)."""
+        node = wf["nodes"][nid]
+        host, port = ep
         content = ""
         for _ in range(MAX_STEPS):
             body = {"messages": messages, "stream": False}
@@ -230,6 +292,7 @@ class AgentHub:
                         f"'{node['name']}' wrote {', '.join(missed)} as text instead of making a tool call, so nothing was "
                         "delegated. Check jinja = true and that the model's chat template supports tools, or use a "
                         "stronger tool-calling model.")})
+                messages.append({"role": "assistant", "content": content})
                 return content or "(the agent returned no text)", False
             messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
             for c in calls:
