@@ -44,11 +44,23 @@ def _num(v):
         return None
 
 
+NEGATION_RE = re.compile(r"\b(not|no|never|none|cannot|can't|isn't|aren't|wasn't|won't|don't|doesn't|without|unless|but|"
+                         r"however|except|although|until)\b|n't\b", re.I)
+
+
 def approved(verdict, word):
-    """True when the first non-empty line of a review contains the approve word (and does not negate it)."""
-    first = next((ln for ln in (verdict or "").splitlines() if ln.strip()), "").lower()
-    w = word.lower()
-    return w in first and not re.search(r"\bnot\s+" + re.escape(w), first)
+    """True only when the first non-empty line STARTS with the approve word and the rest of that line does not
+    negate or qualify it: 'APPROVED', '**Approved.** looks good' -> True; 'APPROVED is not warranted', 'Not approved',
+    'Approved, but fix X' -> False."""
+    first = next((ln for ln in (verdict or "").splitlines() if ln.strip()), "")
+    first = re.sub(r"^[\s*_#>`~\-:.\[\]()]+", "", first)  # markdown / list decoration before the word
+    w = word.strip()
+    if not w or not first.lower().startswith(w.lower()):
+        return False
+    rest = first[len(w):]
+    if rest[:1].isalnum():
+        return False  # 'APPROVEDX' is another word
+    return not NEGATION_RE.search(rest)
 
 
 CHECK_TOOL = "check_agent_job"
@@ -323,10 +335,14 @@ class AgentHub:
                                         via=f"review {r}/{rounds}")
             if e:
                 return f"{result}\n\n(Review by '{reviewer}' failed: {verdict})"
+            say = lambda text: self.on_event({"kind": "info", "wf": wf_name, "node": nid, "text": text})
             if approved(verdict, word):
+                say(f"{reviewer} approved {node['name']}'s result (round {r}/{rounds})")
                 return result
             if r == rounds:
+                say(f"{reviewer} did not approve after {rounds} round(s); returning the last version with its notes")
                 return f"{result}\n\n(Not approved by '{reviewer}' after {rounds} round(s). Last review:\n{verdict})"
+            say(f"{reviewer} requested changes: {node['name']} revises (round {r + 1}/{rounds} next)")
             messages.append({"role": "user", "content": f"'{reviewer}' reviewed your result and found problems:\n\n{verdict}\n\n"
                                                         "Fix them and reply with your complete, revised result."})
             result, e = self._loop(wf_name, wf, nid, ep, messages, tools, depth)
@@ -342,8 +358,10 @@ class AgentHub:
     @staticmethod
     def _review_text(node, task, result, word):
         return (f"Review the result below.\n\nTask given to '{node['name']}':\n{task}\n\nResult from '{node['name']}':\n{result}\n\n"
-                f"If the result fully and correctly completes the task, reply with {word} on the first line, optionally "
-                f"followed by short remarks. Otherwise do not write {word}: list the concrete problems that must be fixed.")
+                f"If the result fully and correctly completes the task, reply with the single word {word} alone on the "
+                f"first line, optionally followed by short remarks on the next lines.\n"
+                f"Otherwise do not use the word {word} anywhere in your reply. Start with 'CHANGES NEEDED' and list the "
+                f"concrete problems that must be fixed, each with its location and the fix.")
 
     def _loop(self, wf_name, wf, nid, ep, messages, tools, depth):
         """Chat until the agent answers without tool calls; appends to `messages`. Returns (text, is_error)."""

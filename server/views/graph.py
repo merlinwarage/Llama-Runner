@@ -213,7 +213,7 @@ class GraphMixin:
         self.g_act.config(yscrollcommand=on_scroll)
         self.g_act.grid(row=0, column=0, sticky="ew")
         sy.grid(row=0, column=1, sticky="ns")
-        for tag, col in (("muted", T["muted"]), ("ok", T["ok"]), ("err", T["err"]), ("call", T["accent"])):
+        for tag, col in (("muted", T["muted"]), ("ok", T["ok"]), ("err", T["err"]), ("call", T["accent"]), ("warn", T["warn"])):
             self.g_act.tag_config(tag, foreground=col)
         # wrapped lines start under the message, not under the timestamp
         indent = tkfont.Font(font=F["mono_s"]).measure("00:00:00  ")
@@ -995,6 +995,9 @@ class GraphMixin:
         ts = time.strftime("%H:%M:%S  ")
         if ev["kind"] == "warn":
             self._g_activity([(ts, "muted"), ("⚠ " + ev["text"], "err")])
+            return
+        if ev["kind"] == "info":
+            self._g_activity([(ts, "muted"), ("ℹ " + ev["text"], "warn")])
             return
         k = (ev["wf"], ev["from"], ev["to"])
         if ev["kind"] == "start":
