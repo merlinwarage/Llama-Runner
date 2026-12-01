@@ -42,13 +42,17 @@ class ProcessMixin:
             self._flush()
             self._set_chip()
 
-    def start(self, name):
-        r = self.runner(name)
+    def start(self, name, model=None):
+        """name = runner key (a model name, or 'model#node' for a dedicated workflow instance)."""
+        r = self.runner(name, model)
         if r.alive():
             return
-        if self.dirty and name == self.selected and not self.save():
+        if self.dirty and r.model == self.selected and not self.save():
             return
-        merged = self.merged(name)
+        if not self.doc.has(r.model):
+            self._fail(name, f"[{r.model}] does not exist in models.ini.")
+            return
+        merged = self.merged(r.model)
         if r.lines and r.state != "waiting":
             r.lines.append(("\n", None))
         _shown, exe, own = self.server_exe(merged)
@@ -65,13 +69,16 @@ class ProcessMixin:
                 self._fail(name, f"Model file not found: {full}")
                 return
         elif not any(k in merged for k in ("hf", "hf-repo", "model-url", "hf-file")):
-            self._fail(name, f"[{name}] has no 'model' (or hf) entry.")
+            self._fail(name, f"[{r.model}] has no 'model' (or hf) entry.")
             return
-        mcp, mcp_err = self.mcp_args(exe, merged)
+        mcp, mcp_err = self.mcp_args(exe, merged, name)
         if mcp_err:
             self._fail(name, mcp_err + "\nFix the path in Settings, or set this model's MCP to 'off'.")
             return
-        # one model at a time: stop whatever else is running, then start this one when it has exited
+        if self.multi_mode():
+            self._start_multi(name, r, exe, merged, mcp)
+            return
+        # models-max = 1: one model at a time; stop whatever else is running, then start this one when it has exited
         others = [o for o, rr in self.runners.items() if o != name and rr.alive()]
         if others:
             self.pending_start = name
@@ -86,10 +93,41 @@ class ProcessMixin:
                 self._set_chip()
             return
         host, port = server_addr(merged)
-        if port_busy(port) and not messagebox.askyesno("Port in use", f"Something is already listening on port {port}.\nStart anyway?"):
+        if port_busy(port, host) and not messagebox.askyesno("Port in use", f"Something is already listening on port {port}.\nStart anyway?"):
             r.state = "idle"
             self._refresh_item(name)
             return
+        self._spawn(name, r, exe, merged, mcp, host, port)
+
+    def _free_port(self, r, host):
+        """Lowest port from the [*] port upwards that no other runner of ours uses and nothing listens on at host."""
+        g = self.doc.dict(GLOBAL) if self.doc.has(GLOBAL) else {}
+        try:
+            base = int(unquote(g.get("port", "")) or 8080)
+        except ValueError:
+            base = 8080
+        used = {str(o.port) for o in self.runners.values() if o is not r and o.alive()}
+        for p in range(base, min(base + 500, 65536)):
+            if str(p) not in used and not port_busy(p, host):
+                return str(p)
+        return None
+
+    def _start_multi(self, name, r, exe, merged, mcp):
+        cap = self.models_max()
+        if cap and self.running_count() >= cap:
+            self._fail(name, f"models-max = {cap} in [*]: {cap} server(s) already running. "
+                             "Stop one, or raise models-max (0 = unlimited).")
+            return
+        host, _ = server_addr(merged)
+        port = self._free_port(r, host)
+        if not port:
+            self._fail(name, "No free port found above the [*] port.")
+            return
+        merged = dict(merged)
+        merged["port"] = port  # a per-model 'port' is ignored while several servers may run
+        self._spawn(name, r, exe, merged, mcp, host, port)
+
+    def _spawn(self, name, r, exe, merged, mcp, host, port):
         cmd = [exe] + build_args(merged, self.base_dir(), self.s["extra_args"]) + mcp
         r.state, r.started, r.host, r.port = "loading", time.time(), host, port
         r.pp = r.tg = ""
@@ -149,6 +187,7 @@ class ProcessMixin:
         for r in self.runners.values():
             if r.alive():
                 self._kill(r.proc)
+        self.stop_hub()
 
     def open_webui(self):
         name = self.selected

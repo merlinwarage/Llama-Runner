@@ -1,8 +1,9 @@
 """runner (split from server_panel.py)"""
 
 class Runner:
-    def __init__(self, name):
-        self.name = name
+    def __init__(self, name, model=None):
+        self.name = name            # runner key: the model name, or "model#node" for a dedicated workflow instance
+        self.model = model or name  # models.ini section it runs
         self.proc = None
         self.lines = []
         self.state = "idle"

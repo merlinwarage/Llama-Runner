@@ -1,4 +1,10 @@
 import os, sys, traceback, subprocess
+
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--mcp-bridge":
+    # started by llama-server as a stdio MCP server for an agent workflow; no UI
+    from server.agents.bridge import main as _bridge_main
+    sys.exit(_bridge_main(sys.argv[2:]))
+
 import tkinter as tk
 from tkinter import messagebox, ttk
 import tkinter.font as tkfont
@@ -6,7 +12,7 @@ import tkinter.font as tkfont
 from bench_panel import BenchPanel
 from server_panel import ServerPanel
 
-VERSION = "v10.0.0"
+VERSION = "v11.0.0"
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 LOG = os.path.join(APP_DIR, "runner.log")
 

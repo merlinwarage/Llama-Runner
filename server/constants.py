@@ -60,4 +60,4 @@ PP_RE = re.compile(r"prompt eval time\s*=.*?([\d.]+)\s+tokens per second", re.I)
 TG_RE = re.compile(r"^\s*eval time\s*=.*?([\d.]+)\s+tokens per second", re.I)
 
 DEFAULT_SRV = {"server_exe": "llama-server.exe", "extra_args": "", "open_browser": "0", "stop_on_exit": "1",
-               "mcp_config": "mcp.json", "use_mcp": "0"}
+               "mcp_config": "mcp.json", "use_mcp": "0", "hub_port": "9930"}  # hub_port: agent hub, 0 = random

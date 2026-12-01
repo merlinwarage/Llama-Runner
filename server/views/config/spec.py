@@ -269,7 +269,7 @@ media-path | p:dir | Directory for local media files (file:// URLs)
 media-allow-private-urls | f | Allow http(s) media URLs pointing to local or private addresses
 models-dir | p:dir | Router mode: directory containing models
 models-preset | p | Router mode: INI file with model presets
-models-max | t | Router mode: max models loaded at once (default 4, 0 = unlimited)
+models-max | t | In [*]: 1 = LlamaRunner runs one server at a time; other values let several run side by side (0 = unlimited) and enable the agent graph. Router mode: max models loaded
 models-memory-margin | t | Router mode: MiB of device memory to keep free per device; unloads LRU models (default 0 = off)
 models-autoload | b | Router mode: automatically load models
 

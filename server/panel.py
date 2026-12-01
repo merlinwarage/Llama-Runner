@@ -10,6 +10,7 @@ from server.settings_store import load_srv_settings
 from server.views.shell import ShellMixin
 from server.views.header import HeaderMixin
 from server.views.console import ConsoleMixin
+from server.views.graph import GraphMixin
 from server.views.sidebar import SidebarMixin
 from server.views.settings import SettingsMixin
 from server.views.config.general import ConfigGeneralMixin
@@ -26,6 +27,7 @@ class ServerPanel(
     ShellMixin,
     HeaderMixin,
     ConsoleMixin,
+    GraphMixin,
     SidebarMixin,
     SettingsMixin,
     ConfigGeneralMixin,
@@ -60,6 +62,7 @@ class ServerPanel(
         self.advvars, self.adv_hints, self.adv_groups = {}, {}, []
         self.mcp_var = tk.StringVar(value="default")
         self._flash_id = None
+        self._init_agents()
         self._build()
         self.after(40, self._pump)
         self.after(1000, self._tick)

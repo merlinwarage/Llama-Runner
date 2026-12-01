@@ -36,7 +36,7 @@ It is a single small Tkinter app with no third-party runtime dependencies.
 | **Built-in config editor**    | Form fields for the common flags (context, GPU layers, `n-cpu-moe`, threads, batch/ubatch, flash-attn, K/V cache types, parallel, host, port, mmproj, jinja, mlock, …) plus a free-text box for everything else.                                                                                                                             |
 | **Live command preview**      | See the exact command line, with global defaults merged in, before you start. Inherited values are hinted (`↳ global: 32768`).                                                                                                                                                                                                               |
 | **One-key control**           | `F5` start / restart, `Shift+F5` stop, `F6` open WebUI.                                                                                                                                                                                                                                                                                      |
-| **One model at a time**       | Starting a model automatically stops the running one first, then launches the new one once the old process has exited. Handy on a single GPU.                                                                                                                                                                                                |
+| **One or many models**       | With `models-max = 1` in `[*]`, starting a model stops the running one first (handy on a single GPU). Any other value lets several servers run side by side on consecutive ports and turns the Console into an **agent graph**. See [Agent workflows](#agent-workflows). |
 | **Auto-open WebUI**           | Optional. Opens the browser when the server is ready (detected from the log line or a `/health` check, whichever comes first).                                                                                                                                                                                                               |
 | **MCP support**               | Global `--mcp-servers-config` path and "Use MCP" switch, with a per-model override (`default` / `on` / `off`).                                                                                                                                                                                                                               |
 | **llama.cpp auto-update**     | On first run (if no `.llama_cpp-version` file exists), the bundled `update-llama-server.ps1` runs in a background console to fetch the latest CUDA-matched Windows release from GitHub. A **Update llama-server** button in Settings runs it on demand.                                                                                      |
@@ -214,6 +214,42 @@ Set once in **Settings**:
 
 Then override per model in its **Config** tab (`default` / `on` / `off`). The choice is stored as `mcp = on|off` in that model's section, or in `[*]` to apply to all models. If MCP is enabled but the file cannot be found, the server is not started and the console says which paths were checked.
 
+## Agent workflows
+
+`models-max` in `[*]` decides how many servers may run at once:
+
+| `models-max`        | Behaviour                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------- |
+| `1`                 | Classic: one server at a time, starting another stops the running one.                      |
+| `N` (> 1)           | Up to N servers side by side.                                                               |
+| `0` / unset         | Unlimited.                                                                                  |
+
+With more than one allowed, servers get the `[*]` port first, then the next free ports (`9931`, `9932`, `9933`, …). A per-model `port` is ignored in this mode.
+
+The **Console** tab then shows an **Agent graph** (with a **Log** toggle):
+
+- **＋ Add agent** places a model from `models.ini` as a node with its own name, role and system prompt. The same model can be added several times: those nodes share one `llama-server` (each request carries its own system prompt) unless **Dedicated instance** is ticked, which starts a separate process on its own port.
+- Drag from a node's right **●** connector onto another node to let it delegate to that node. A node can call several agents, and agents can call further agents or call back (nesting stops at depth 4).
+- **★ Main** is the node you chat with: **Chat (main)** opens its WebUI. Its server is started with an extra stdio MCP server called `agents` (LlamaRunner itself, `--mcp-bridge`) that exposes one `ask_<agent>` tool per connection. Calls run through a hub inside LlamaRunner (listens on the `[*]` host, random port, token-protected) and show up live in the graph and the activity strip.
+- Agents do not see your chat. Every delegation is a fresh conversation: the node's system prompt plus the task text.
+- **Start all** loads the workflow's servers one after another, main first, so each sees the VRAM left by the previous one.
+- Workflows are saved in `config/workflows.json`. Generated MCP configs go to `config/runtime/`.
+
+Requirements and caveats: delegation relies on tool calling, so use models with tool support and `jinja = true`. The `agents` MCP server uses llama-server's experimental `--mcp-servers-config` support. Restart the main server after changing its outgoing connections or switching the main node.
+
+### Using the agents from other chat clients
+
+Any MCP client can take a node's place. It then gets that node's `ask_<agent>` tools, one per outgoing connection. Right-click a node (or use the **⎘ MCP** buttons in its inspector) and copy a ready-to-paste config:
+
+- **Copy MCP config (stdio)** is for clients that start a command (Claude Desktop, Cursor, LM Studio, VS Code). It runs `LlamaRunner.exe --mcp-bridge <hub url> <workflow> <node>`, with the token in `LLR_HUB_TOKEN`.
+- **Copy MCP config (HTTP)** is for clients that connect by URL. It uses Streamable HTTP at `http://<[*] host>:<hub_port>/mcp/<workflow>/<node id>` with an `Authorization: Bearer <token>` header. Responses are plain JSON (no SSE), and CORS is allowed, so browser clients work too.
+
+The copied entry uses the `mcpServers` layout. Some clients name the keys differently (for example VS Code uses `servers`), so adjust the outer key if needed.
+
+Copied configs keep working across restarts. The hub always uses the **Agent hub port** from Settings (default `9930`), and the token is kept in `config/runtime/hub_token` (git-ignored). To revoke every copied config, delete that file and re-copy. If the port is taken, the hub falls back to a random port and shows a warning. Copied configs will not match until the port is free again. While `models-max` is not `1`, the hub runs whenever LlamaRunner is open, so a client works even with no main server started. The agent nodes it calls must be running.
+
+If `[*] host` is `0.0.0.0`, the hub is reachable from your network (still token-protected), and the copied URL points at `127.0.0.1`. Replace it with this machine's address for clients on other machines. Agent answers go to whichever client calls the tools, so think before connecting a cloud-hosted client to agents that handle internal data.
+
 ## Model info (Hugging Face)
 
 Look up a model on [Hugging Face](https://huggingface.co) without leaving the app.
@@ -257,6 +293,7 @@ open_browser = 1                    ; open WebUI when ready
 stop_on_exit = 1                    ; stop the server when the app closes
 mcp_config   = ./config/mcp.json
 use_mcp      = 0
+hub_port     = 9930                 ; agent hub for workflows (0 = random port)
 ```
 
 The checkboxes in the Settings tab save instantly. Paths need **Apply & save**.
@@ -267,6 +304,8 @@ The checkboxes in the Settings tab save instantly. Paths need **Apply & save**.
 launcher.py             App window, sidebar, shortcuts, theme
 server/widgets/hf_info.py  Hugging Face model info dialog and search
 server/server_panel.py  llama-server runner: models.ini editor, process control, console
+server/agents/          Agent workflows: graph store, local hub, stdio MCP bridge
+server/views/graph.py   Agent graph editor (Console tab when models-max != 1)
 bench/bench_panel.py    llama-bench menu (sweeps + Markdown reports)
 build.bat               PyInstaller one-file build
 run-dev.bat             Run from source
@@ -280,7 +319,7 @@ config/mcp.json.example Example mcp
 
 - **Windows only.** Process control relies on `taskkill`, and there are a few Windows-specific touches (dark title bar, Explorer integration).
 - **Stop is a hard kill** (`taskkill /T /F`), not a graceful shutdown.
-- **Single model by design.** Starting a second model always stops the first.
+- **Single model by default.** With `models-max = 1` in `[*]`, starting a second model stops the first. See [Agent workflows](#agent-workflows) for running several.
 - Per-model environment variables (for example `CUDA_VISIBLE_DEVICES`) are not supported yet.
 - Flag names are passed through as written, so use the names your `llama-server` build understands (`llama-server --help`).
 

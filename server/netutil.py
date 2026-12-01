@@ -3,12 +3,13 @@ import os
 import socket
 import webbrowser
 
+from server.args import browse_host
 from server.constants import IS_WIN
 
 
-def port_busy(port):
+def port_busy(port, host=""):
     try:
-        with socket.create_connection(("127.0.0.1", int(port)), timeout=0.3):
+        with socket.create_connection((browse_host(host), int(port)), timeout=0.3):
             return True
     except Exception:
         return False

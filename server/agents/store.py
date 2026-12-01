@@ -1,0 +1,156 @@
+"""Workflow graphs (agent nodes + who-can-call-whom edges), persisted as config/workflows.json."""
+import copy
+import json
+import os
+import re
+import threading
+
+WORKFLOWS_FILE = "config/workflows.json"
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9_]+", "_", (text or "").lower()).strip("_")
+
+
+def runner_key(node):
+    """Nodes on the same model share one llama-server unless the node asks for a dedicated instance."""
+    return f"{node['model']}#{node['id']}" if node.get("dedicated") else node["model"]
+
+
+def _empty():
+    return {"main": None, "nodes": {}, "edges": []}
+
+
+class WorkflowStore:
+    """All graph edits happen on the Tk thread; the hub thread reads deep-copied snapshots."""
+
+    def __init__(self, app_dir):
+        self.path = os.path.join(app_dir, WORKFLOWS_FILE)
+        self.lock = threading.Lock()
+        self.data = {"active": "default", "workflows": {"default": _empty()}}
+        self.error = None
+        self.load()
+
+    # ---- persistence ----
+    def load(self):
+        try:
+            if os.path.isfile(self.path):
+                with open(self.path, encoding="utf-8") as f:
+                    d = json.load(f)
+                wfs = {k: self._clean(v) for k, v in (d.get("workflows") or {}).items() if isinstance(v, dict)}
+                if wfs:
+                    act = d.get("active") if d.get("active") in wfs else next(iter(wfs))
+                    self.data = {"active": act, "workflows": wfs}
+        except Exception as e:  # keep defaults, show the error in the graph view
+            self.error = f"{self.path}: {e}"
+
+    @staticmethod
+    def _clean(wf):
+        out = _empty()
+        for nid, n in (wf.get("nodes") or {}).items():
+            if isinstance(n, dict) and n.get("model"):
+                out["nodes"][nid] = {"id": nid, "name": str(n.get("name") or nid), "model": str(n["model"]),
+                                     "description": str(n.get("description") or ""),
+                                     "system_prompt": str(n.get("system_prompt") or ""),
+                                     "dedicated": bool(n.get("dedicated")),
+                                     "x": int(n.get("x", 60)), "y": int(n.get("y", 60))}
+        out["edges"] = [[a, b] for a, b in (wf.get("edges") or []) if a in out["nodes"] and b in out["nodes"] and a != b]
+        out["main"] = wf.get("main") if wf.get("main") in out["nodes"] else None
+        return out
+
+    def save(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = self.path + ".tmp"
+        with self.lock:
+            text = json.dumps(self.data, indent=2, ensure_ascii=False)
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, self.path)
+
+    # ---- workflows ----
+    def names(self):
+        return list(self.data["workflows"])
+
+    @property
+    def active(self):
+        return self.data["active"]
+
+    def wf(self, name=None):
+        return self.data["workflows"][name or self.active]
+
+    def snapshot(self, name=None):
+        with self.lock:
+            return copy.deepcopy(self.data["workflows"].get(name or self.active) or _empty())
+
+    def set_active(self, name):
+        if name in self.data["workflows"]:
+            self.data["active"] = name
+
+    def add_workflow(self, name):
+        with self.lock:
+            self.data["workflows"][name] = _empty()
+            self.data["active"] = name
+
+    def rename_workflow(self, old, new):
+        with self.lock:
+            wfs = self.data["workflows"]
+            self.data["workflows"] = {(new if k == old else k): v for k, v in wfs.items()}
+            if self.data["active"] == old:
+                self.data["active"] = new
+
+    def delete_workflow(self, name):
+        with self.lock:
+            self.data["workflows"].pop(name, None)
+            if not self.data["workflows"]:
+                self.data["workflows"]["default"] = _empty()
+            if self.data["active"] not in self.data["workflows"]:
+                self.data["active"] = next(iter(self.data["workflows"]))
+
+    # ---- nodes / edges (active workflow) ----
+    def unique_name(self, base):
+        taken = {slug(n["name"]) for n in self.wf()["nodes"].values()}
+        name, i = base, 2
+        while slug(name) in taken:
+            name, i = f"{base}-{i}", i + 1
+        return name
+
+    def add_node(self, model, x, y):
+        wf = self.wf()
+        i = 1
+        while f"n{i}" in wf["nodes"]:
+            i += 1
+        nid = f"n{i}"
+        with self.lock:
+            wf["nodes"][nid] = {"id": nid, "name": self.unique_name(model), "model": model, "description": "",
+                                "system_prompt": "", "dedicated": False, "x": int(x), "y": int(y)}
+            if not wf["main"]:
+                wf["main"] = nid
+        return nid
+
+    def update_node(self, nid, **kw):
+        with self.lock:
+            self.wf()["nodes"][nid].update(kw)
+
+    def delete_node(self, nid):
+        wf = self.wf()
+        with self.lock:
+            wf["nodes"].pop(nid, None)
+            wf["edges"] = [e for e in wf["edges"] if nid not in e]
+            if wf["main"] == nid:
+                wf["main"] = next(iter(wf["nodes"]), None)
+
+    def set_main(self, nid):
+        with self.lock:
+            self.wf()["main"] = nid
+
+    def add_edge(self, a, b):
+        wf = self.wf()
+        if a == b or [a, b] in wf["edges"]:
+            return False
+        with self.lock:
+            wf["edges"].append([a, b])
+        return True
+
+    def delete_edge(self, a, b):
+        with self.lock:
+            self.wf()["edges"] = [e for e in self.wf()["edges"] if e != [a, b]]

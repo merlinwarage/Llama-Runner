@@ -6,3 +6,5 @@ runner.log
 *.bak
 MEMORY.*
 .idea
+config/runtime/
+config/workflows.json

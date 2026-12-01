@@ -32,7 +32,8 @@ class SettingsMixin:
         rows = [("server_exe", "llama-server executable", "file", "relative paths are resolved against the app folder, then PATH"),
                 ("models_ini", "Models config (models.ini)", "file", "shared with the Benchmark menu"),
                 ("extra_args", "Extra args for every server", "text", "raw, appended to every command (e.g. --no-webui --metrics)"),
-                ("mcp_config", "MCP config path", "file", "passed as --mcp-servers-config; relative = app folder, then llama-server folder")]
+                ("mcp_config", "MCP config path", "file", "passed as --mcp-servers-config; relative = app folder, then llama-server folder"),
+                ("hub_port", "Agent hub port", "text", "agents MCP hub (models-max != 1); keep it fixed so copied MCP configs stay valid, 0 = random")]
         for i, (key, label, kind, hint) in enumerate(rows):
             var = tk.StringVar(value=self.s[key])
             self.svars[key] = var
@@ -120,18 +121,27 @@ class SettingsMixin:
             except ValueError as e:
                 messagebox.showerror("Invalid extra args", str(e))
                 return
+        hub_port = v["hub_port"] or "0"
+        if not hub_port.isdigit() or int(hub_port) > 65535:
+            messagebox.showerror("Invalid agent hub port", "Use a port number (1-65535), or 0 for a random port.")
+            return
+        hub_changed = hub_port != self.s.get("hub_port")
         old_ini = self.s["models_ini"]
         try:
             write_setting(self.settings_path, "server", {"server_exe": v["server_exe"] or "llama-server.exe", "extra_args": v["extra_args"],
                                                          "open_browser": int(v["open_browser"]), "stop_on_exit": int(v["stop_on_exit"]),
-                                                         "mcp_config": v["mcp_config"] or "mcp.json", "use_mcp": int(v["use_mcp"])})
+                                                         "mcp_config": v["mcp_config"] or "mcp.json", "use_mcp": int(v["use_mcp"]),
+                                                         "hub_port": hub_port})
             write_setting(self.settings_path, "paths", {"models_ini": v["models_ini"] or "models.ini"})
         except OSError as e:
             messagebox.showerror("Save failed", str(e))
             return
         self.s.update(server_exe=v["server_exe"] or "llama-server.exe", extra_args=v["extra_args"], models_ini=v["models_ini"] or "models.ini",
                       open_browser=str(int(v["open_browser"])), stop_on_exit=str(int(v["stop_on_exit"])),
-                      mcp_config=v["mcp_config"] or "mcp.json", use_mcp=str(int(v["use_mcp"])))
+                      mcp_config=v["mcp_config"] or "mcp.json", use_mcp=str(int(v["use_mcp"])), hub_port=hub_port)
+        hub_was_running = hub_changed and self.hub
+        if hub_was_running:
+            self.stop_hub()  # restarted on the new port by the graph view; running main servers need a restart
         if self.s["models_ini"] != old_ini:
             if self.dirty and not self._confirm_leave():
                 return
@@ -139,7 +149,10 @@ class SettingsMixin:
             if self.on_ini_changed:
                 self.on_ini_changed(self.ini_path)
         self._after_change()
-        self.flash("Settings saved")
+        if hub_was_running:
+            self.flash("Agent hub port changed: restart the main server and re-copy MCP configs", self.T["warn"])
+        else:
+            self.flash("Settings saved")
 
     def _llama_version_path(self):
         return os.path.join(self.app_dir, "llama-server", ".llama_cpp-version")

@@ -31,10 +31,21 @@ class CommonMixin:
             m.update(self.doc.dict(name))
         return m
 
-    def runner(self, name):
+    def runner(self, name, model=None):
         if name not in self.runners:
-            self.runners[name] = Runner(name)
+            self.runners[name] = Runner(name, model)
         return self.runners[name]
+
+    def models_max(self):
+        """[*] models-max: 1 = one model at a time (classic), N > 1 = up to N servers, 0 / unset / invalid = unlimited."""
+        v = (self.doc.dict(GLOBAL).get("models-max", "") if self.doc.has(GLOBAL) else "").strip().strip("\"'")
+        try:
+            return max(0, int(v))
+        except ValueError:
+            return 0
+
+    def multi_mode(self):
+        return self.models_max() != 1
 
     def running_count(self):
         return sum(1 for r in self.runners.values() if r.alive())

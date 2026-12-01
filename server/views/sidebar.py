@@ -207,9 +207,11 @@ class SidebarMixin:
                 pass
         for n, it in self.items.items():
             it.set_selected(n == name)
+        self.log_key = None
         self._load_form()
         self._refresh_header()
         self._render_console()
+        self._sync_console_mode()
         if self.tab == "settings" or (name == GLOBAL and self.tab == "console"):
             self.show_tab("config")
         if self.on_activate:
