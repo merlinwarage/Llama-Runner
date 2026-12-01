@@ -6,6 +6,7 @@ import re
 import threading
 
 WORKFLOWS_FILE = "config/workflows.json"
+EXAMPLES_FILE = "workflows.example.json"  # next to workflows.json; shipped with releases
 
 
 def slug(text):
@@ -56,16 +57,57 @@ class WorkflowStore:
 
     # ---- persistence ----
     def load(self):
+        """workflows.json, or on first run the bundled examples (their models are fixed up by the graph view)."""
+        self.unfixed = set()  # workflow names whose node models still have to be matched to models.ini
+        path = self.path if os.path.isfile(self.path) else self.example_path
         try:
-            if os.path.isfile(self.path):
-                with open(self.path, encoding="utf-8") as f:
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as f:
                     d = json.load(f)
                 wfs = {k: self._clean(v) for k, v in (d.get("workflows") or {}).items() if isinstance(v, dict)}
                 if wfs:
                     act = d.get("active") if d.get("active") in wfs else next(iter(wfs))
                     self.data = {"active": act, "workflows": wfs}
+                    if path == self.example_path:
+                        self.unfixed = set(wfs)
         except Exception as e:  # keep defaults, show the error in the graph view
-            self.error = f"{self.path}: {e}"
+            self.error = f"{path}: {e}"
+
+    @property
+    def example_path(self):
+        return os.path.join(os.path.dirname(self.path), EXAMPLES_FILE)
+
+    def examples(self):
+        """{name: workflow} from the bundled example file ({} if missing or broken)."""
+        try:
+            with open(self.example_path, encoding="utf-8") as f:
+                d = json.load(f)
+            return {k: self._clean(v) for k, v in (d.get("workflows") or {}).items() if isinstance(v, dict)}
+        except (OSError, ValueError):
+            return {}
+
+    def import_workflow(self, name, wf):
+        """Add a copy of `wf` under a free name, make it active; returns the name used."""
+        base, i = name, 2
+        while name in self.data["workflows"]:
+            name, i = f"{base} ({i})", i + 1
+        with self.lock:
+            self.data["workflows"][name] = copy.deepcopy(wf)
+            self.data["active"] = name
+        self.unfixed.add(name)
+        return name
+
+    def fix_models(self, available, fallback):
+        """Point nodes whose model is not in models.ini at `fallback`; returns how many were changed."""
+        n = 0
+        with self.lock:
+            for name in list(self.unfixed):
+                for node in (self.data["workflows"].get(name) or {}).get("nodes", {}).values():
+                    if node["model"] not in available:
+                        node["model"] = fallback
+                        n += 1
+            self.unfixed.clear()
+        return n
 
     @staticmethod
     def _clean(wf):

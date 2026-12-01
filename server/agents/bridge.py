@@ -52,8 +52,10 @@ def main(argv):
     def list_tools():
         return hub("/tools?" + urllib.parse.urlencode({"wf": wf, "node": node}))["tools"]
 
+    wait = os.environ.get("LLR_TOOL_WAIT", "")  # seconds before 'still working'; empty = the hub's Settings value
+
     def call_tool(name, args):
-        r = hub("/call", {"wf": wf, "node": node, "name": name, "arguments": args})
+        r = hub("/call", {"wf": wf, "node": node, "name": name, "arguments": args, "wait": wait})
         return r.get("text", ""), r.get("isError")
 
     def handle(msg):

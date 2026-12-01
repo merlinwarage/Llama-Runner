@@ -12,7 +12,7 @@ import tkinter.font as tkfont
 from tkinter import messagebox, ttk
 from urllib.parse import quote
 
-from server.agents.hub import AgentHub, tool_name
+from server.agents.hub import DEFAULT_WAIT, AgentHub, tool_name
 from server.agents.store import MAX_ROUNDS, WorkflowStore, link_opts, runner_key, slug
 from server.args import browse_host, server_addr, unquote
 from server.constants import GLOBAL
@@ -94,7 +94,12 @@ class GraphMixin:
             if self.hub.fallback:
                 self.flash(f"Agent hub port {want} is in use, using {port} for now: copied MCP configs will not match",
                            self.T["warn"])
+        self.hub.tool_wait = self._tool_wait_setting()
         return f"http://{browse_host(host)}:{self.hub.port}"
+
+    def _tool_wait_setting(self):
+        v = str(self.s.get("tool_wait", "")).strip()
+        return int(v) if v.isdigit() and 5 <= int(v) <= 3600 else DEFAULT_WAIT
 
     def stop_hub(self):
         if self.hub:
@@ -144,6 +149,7 @@ class GraphMixin:
         cmd, args = self._bridge_command()
         env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ}
         env["LLR_HUB_TOKEN"] = self.hub.token
+        env["LLR_TOOL_WAIT"] = str(BRIDGE_TIMEOUT_MS // 1000 - 60)  # llama-server waits long: no job polling needed
         self.runner(key).bridge = (self.wstore.active, main["id"])
         return {"command": cmd, "args": args + ["--mcp-bridge", hub_url, self.wstore.active, main["id"]],
                 "env": env, "timeout_ms": BRIDGE_TIMEOUT_MS}
@@ -162,8 +168,11 @@ class GraphMixin:
         self.g_wf_combo = self._combo(bar, self.g_wf_var, self.wstore.names(), state="readonly", width=18)
         self.g_wf_combo.pack(side="left")
         self.g_wf_combo.bind("<<ComboboxSelected>>", lambda e: self._g_switch_wf())
-        for text, cmd in (("＋", self._g_new_wf), ("✎", self._g_rename_wf), ("\U0001F5D1", self._g_delete_wf)):
-            self.Btn(bar, text, cmd, T["panel2"], T["hover"], font=F["ui"], padx=8, pady=3).pack(side="left", padx=(4, 0))
+        for text, cmd in (("＋", self._g_new_wf_menu), ("✎", self._g_rename_wf), ("\U0001F5D1", self._g_delete_wf)):
+            b = self.Btn(bar, text, cmd, T["panel2"], T["hover"], font=F["ui"], padx=8, pady=3)
+            b.pack(side="left", padx=(4, 0))
+            if cmd == self._g_new_wf_menu:
+                self.g_new_btn = b
         self.g_add_btn = self.Btn(bar, "＋ Add agent", self._g_add_menu_btn, T["accent_bg"], "#388bfd", fg="white", font=F["bold"])
         self.g_add_btn.pack(side="left", padx=(14, 0))
         self.Btn(bar, "▶ Start all", self.wf_start_all, T["panel2"], T["hover"], font=F["ui"]).pack(side="left", padx=(6, 0))
@@ -796,6 +805,18 @@ class GraphMixin:
             return None
         return name
 
+    def _g_new_wf_menu(self):
+        m = self.g_menu
+        m.delete(0, "end")
+        m.add_command(label="Blank workflow…", command=self._g_new_wf)
+        ex = self.wstore.examples()
+        if ex:
+            m.add_separator()
+            for name in ex:
+                m.add_command(label=f"Example: {name}", command=lambda n=name: self._g_add_example(n))
+        b = self.g_new_btn
+        m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
     def _g_new_wf(self):
         name = self._g_ask_wf_name("New workflow", "")
         if name:
@@ -804,6 +825,27 @@ class GraphMixin:
             self._g_refresh_wf_combo()
             self._g_select(None)
             self._g_draw()
+
+    def _g_add_example(self, name):
+        wf = self.wstore.examples().get(name)
+        if not wf:
+            return
+        self._g_flush_save()
+        used = self.wstore.import_workflow(name, wf)
+        self._g_fix_models()
+        self._g_save()
+        self._g_refresh_wf_combo()
+        self._g_select(None)
+        self._g_draw()
+        self.flash(f"Added example workflow '{used}'. Set the main node's system prompt in your chat client too.")
+
+    def _g_fix_models(self):
+        """Example nodes name a model that may not exist here: use the last-used (or first) model instead."""
+        names = self.model_names()
+        if not self.wstore.unfixed or not names:
+            return 0
+        last = self.s.get("last_model")
+        return self.wstore.fix_models(set(names), last if last in names else names[0])
 
     def _g_rename_wf(self):
         old = self.wstore.active
@@ -922,6 +964,11 @@ class GraphMixin:
                     self.set_console_mode("graph")
                 self.g_runcount = n
             self._g_poll_n += 1
+            if self.wstore.unfixed and self.model_names():
+                # first run with the bundled examples: match their models to this models.ini, then save
+                self._g_fix_models()
+                self._g_save()
+                changed = True
             if self._g_poll_n % 7 == 0:
                 self._sync_console_mode()
                 if self.multi_mode():

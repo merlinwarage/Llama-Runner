@@ -37,11 +37,37 @@ class _Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def approved(verdict, word):
     """True when the first non-empty line of a review contains the approve word (and does not negate it)."""
     first = next((ln for ln in (verdict or "").splitlines() if ln.strip()), "").lower()
     w = word.lower()
     return w in first and not re.search(r"\bnot\s+" + re.escape(w), first)
+
+
+CHECK_TOOL = "check_agent_job"
+DEFAULT_WAIT = 50      # seconds an outside tool call blocks before answering "still working" (clients often stop at 60)
+JOB_TTL = 3600         # finished results nobody fetched are dropped after this many seconds
+
+
+def check_tool():
+    return {"name": CHECK_TOOL,
+            "description": "Wait for a delegated task that is still running and get its result. Use the job_id from an "
+                           "earlier 'still working' answer. If it is still not done, call this again with the same job_id.",
+            "inputSchema": {"type": "object", "required": ["job_id"],
+                            "properties": {"job_id": {"type": "integer", "description": "Job number from the earlier answer."}}}}
+
+
+def entry_tools(wf, nid):
+    """Tools offered to an outside MCP client acting as node `nid`: its ask_<agent> tools plus the job check."""
+    tools = tools_for(wf, nid)
+    return tools + [check_tool()] if tools else tools
 
 
 def tool_name(node):
@@ -78,8 +104,54 @@ class AgentHub:
         self.token = token or secrets.token_urlsafe(24)
         self.port = None
         self.fallback = False      # True when the wanted port was taken and a random one is used
+        self.tool_wait = DEFAULT_WAIT
         self._ids = itertools.count(1)
         self._srv = None
+        self._jobs, self._job_ids, self._jobs_lock = {}, itertools.count(1), threading.Lock()
+
+    # ---- jobs: outside tool calls that may outlast the client's timeout ----
+    def entry_call(self, wf_name, node, name, args, wait=None):
+        """Tool call from an outside MCP client. Waits up to `wait` seconds (default: the Settings value), then answers
+        'still working' with a job id; check_agent_job picks the result up later. Returns (text, is_error)."""
+        wait = self.tool_wait if not wait or wait <= 0 else wait
+        if name == CHECK_TOOL:
+            try:
+                return self._await_job(int((args or {}).get("job_id")), wait)
+            except (TypeError, ValueError):
+                return "check_agent_job needs a numeric job_id.", True
+        jid = next(self._job_ids)
+        job = {"done": threading.Event(), "result": None, "started": time.time(), "tool": name}
+
+        def run():
+            try:
+                job["result"] = self.call_tool(wf_name, self.store.snapshot(wf_name), node, name, args or {}, 1)
+            except Exception as e:
+                job["result"] = (f"Agent call failed: {e}", True)
+            job["finished"] = time.time()
+            job["done"].set()
+        with self._jobs_lock:
+            self._expire_jobs()
+            self._jobs[jid] = job
+        threading.Thread(target=run, daemon=True).start()
+        return self._await_job(jid, wait)
+
+    def _await_job(self, jid, wait):
+        with self._jobs_lock:
+            job = self._jobs.get(jid)
+        if not job:
+            return f"No job {jid}: it is unknown, or its result was already returned or expired.", True
+        if job["done"].wait(wait):
+            with self._jobs_lock:
+                self._jobs.pop(jid, None)
+            return job["result"]
+        secs = int(time.time() - job["started"])
+        return (f"The agent is still working on it (job_id {jid}, {secs} s so far). Call {CHECK_TOOL} with job_id {jid} "
+                "to wait for the result. Do not start the task again."), False
+
+    def _expire_jobs(self):
+        now = time.time()
+        for jid in [j for j, job in self._jobs.items() if job["done"].is_set() and now - job.get("finished", now) > JOB_TTL]:
+            self._jobs.pop(jid, None)
 
     # ---- server ----
     def start(self):
@@ -142,7 +214,7 @@ class AgentHub:
                 q = {k: v[0] for k, v in parse_qs(u.query).items()}
                 if u.path == "/tools":
                     wf = hub.store.snapshot(q.get("wf"))
-                    self._send(200, {"tools": tools_for(wf, q.get("node"))})
+                    self._send(200, {"tools": entry_tools(wf, q.get("node"))})
                 elif u.path.startswith("/mcp/"):
                     self._send(405, None, {"Allow": "POST, OPTIONS"})  # no server-initiated SSE stream
                 else:
@@ -158,8 +230,8 @@ class AgentHub:
                     return
                 path = urlparse(self.path).path
                 if path == "/call":
-                    wf = hub.store.snapshot(body.get("wf"))
-                    text, err = hub.call_tool(body.get("wf"), wf, body.get("node"), body.get("name"), body.get("arguments") or {}, 1)
+                    text, err = hub.entry_call(body.get("wf"), body.get("node"), body.get("name"), body.get("arguments") or {},
+                                               _num(body.get("wait")))
                     self._send(200, {"text": text, "isError": err})
                     return
                 target = self._mcp_target(path)
@@ -167,8 +239,9 @@ class AgentHub:
                     self._send(404, {"error": "unknown workflow or node; use /mcp/<workflow>/<node id>"})
                     return
                 wf_name, wf, node = target
-                list_tools = lambda: tools_for(hub.store.snapshot(wf_name), node)
-                call = lambda name, args: hub.call_tool(wf_name, hub.store.snapshot(wf_name), node, name, args, 1)
+                wait = _num((parse_qs(urlparse(self.path).query).get("wait") or [None])[0])  # optional ?wait=<s> per client
+                list_tools = lambda: entry_tools(hub.store.snapshot(wf_name), node)
+                call = lambda name, args: hub.entry_call(wf_name, node, name, args, wait)
                 msgs = body if isinstance(body, list) else [body]
                 out = [r for r in (mcp_proto.handle(m, list_tools, call) for m in msgs) if r is not None]
                 if not out:

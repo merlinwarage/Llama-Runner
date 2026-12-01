@@ -33,7 +33,8 @@ class SettingsMixin:
                 ("models_ini", "Models config (models.ini)", "file", "shared with the Benchmark menu"),
                 ("extra_args", "Extra args for every server", "text", "raw, appended to every command (e.g. --no-webui --metrics)"),
                 ("mcp_config", "MCP config path", "file", "passed as --mcp-servers-config; relative = app folder, then llama-server folder"),
-                ("hub_port", "Agent hub port", "text", "agents MCP hub (models-max != 1); keep it fixed so copied MCP configs stay valid, 0 = random")]
+                ("hub_port", "Agent hub port", "text", "agents MCP hub (models-max != 1); keep it fixed so copied MCP configs stay valid, 0 = random"),
+                ("tool_wait", "Agent tool wait (s)", "text", "an outside client's agent call answers 'still working' after this; keep below the client's tool timeout")]
         for i, (key, label, kind, hint) in enumerate(rows):
             var = tk.StringVar(value=self.s[key])
             self.svars[key] = var
@@ -125,20 +126,26 @@ class SettingsMixin:
         if not hub_port.isdigit() or int(hub_port) > 65535:
             messagebox.showerror("Invalid agent hub port", "Use a port number (1-65535), or 0 for a random port.")
             return
+        tool_wait = v["tool_wait"] or "50"
+        if not tool_wait.isdigit() or not 5 <= int(tool_wait) <= 3600:
+            messagebox.showerror("Invalid agent tool wait", "Use a number of seconds between 5 and 3600.")
+            return
         hub_changed = hub_port != self.s.get("hub_port")
         old_ini = self.s["models_ini"]
         try:
             write_setting(self.settings_path, "server", {"server_exe": v["server_exe"] or "llama-server.exe", "extra_args": v["extra_args"],
                                                          "open_browser": int(v["open_browser"]), "stop_on_exit": int(v["stop_on_exit"]),
                                                          "mcp_config": v["mcp_config"] or "mcp.json", "use_mcp": int(v["use_mcp"]),
-                                                         "hub_port": hub_port})
+                                                         "hub_port": hub_port, "tool_wait": tool_wait})
             write_setting(self.settings_path, "paths", {"models_ini": v["models_ini"] or "models.ini"})
         except OSError as e:
             messagebox.showerror("Save failed", str(e))
             return
         self.s.update(server_exe=v["server_exe"] or "llama-server.exe", extra_args=v["extra_args"], models_ini=v["models_ini"] or "models.ini",
                       open_browser=str(int(v["open_browser"])), stop_on_exit=str(int(v["stop_on_exit"])),
-                      mcp_config=v["mcp_config"] or "mcp.json", use_mcp=str(int(v["use_mcp"])), hub_port=hub_port)
+                      mcp_config=v["mcp_config"] or "mcp.json", use_mcp=str(int(v["use_mcp"])), hub_port=hub_port, tool_wait=tool_wait)
+        if self.hub:
+            self.hub.tool_wait = int(tool_wait)
         hub_was_running = hub_changed and self.hub
         if hub_was_running:
             self.stop_hub()  # restarted on the new port by the graph view; running main servers need a restart

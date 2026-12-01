@@ -12,7 +12,7 @@ Pick a model, tweak its flags, hit **F5**. Every model lives as a section in a s
 
 <img src="docs/console.png" alt="Console" width="49%"><img src="docs/config.png" alt="Config" width="49%"><img src="docs/advanced.png" alt="Advanced" width="49%">
 <img src="docs/settings.png" alt="Settings" width="49%"><img src="docs/benchmark.png" alt="Benchmark" width="49%"><img src="docs/bench-settings.png" alt="Benchmark Settings" width="49%">
-<img src="docs/info.png" alt="Settings" width="49%">
+<img src="docs/info.png" alt="Info" width="49%"> <img src="docs/workflow.png" alt="Workflow" width="49%">
 
 </div>
 
@@ -36,7 +36,7 @@ It is a single small Tkinter app with no third-party runtime dependencies.
 | **Built-in config editor**    | Form fields for the common flags (context, GPU layers, `n-cpu-moe`, threads, batch/ubatch, flash-attn, K/V cache types, parallel, host, port, mmproj, jinja, mlock, …) plus a free-text box for everything else.                                                                                                                             |
 | **Live command preview**      | See the exact command line, with global defaults merged in, before you start. Inherited values are hinted (`↳ global: 32768`).                                                                                                                                                                                                               |
 | **One-key control**           | `F5` start / restart, `Shift+F5` stop, `F6` open WebUI.                                                                                                                                                                                                                                                                                      |
-| **One or many models**       | With `models-max = 1` in `[*]`, starting a model stops the running one first (handy on a single GPU). Any other value lets several servers run side by side on consecutive ports and turns the Console into an **agent graph**. See [Agent workflows](#agent-workflows). |
+| **One or many models**        | With `models-max = 1` in `[*]`, starting a model stops the running one first (handy on a single GPU). Any other value lets several servers run side by side on consecutive ports and turns the Console into an **agent graph**. See [Agent workflows](#agent-workflows).                                                                     |
 | **Auto-open WebUI**           | Optional. Opens the browser when the server is ready (detected from the log line or a `/health` check, whichever comes first).                                                                                                                                                                                                               |
 | **MCP support**               | Global `--mcp-servers-config` path and "Use MCP" switch, with a per-model override (`default` / `on` / `off`).                                                                                                                                                                                                                               |
 | **llama.cpp auto-update**     | On first run (if no `.llama_cpp-version` file exists), the bundled `update-llama-server.ps1` runs in a background console to fetch the latest CUDA-matched Windows release from GitHub. A **Update llama-server** button in Settings runs it on demand.                                                                                      |
@@ -218,11 +218,11 @@ Then override per model in its **Config** tab (`default` / `on` / `off`). The ch
 
 `models-max` in `[*]` decides how many servers may run at once:
 
-| `models-max`        | Behaviour                                                                                   |
-| ------------------- | ------------------------------------------------------------------------------------------- |
-| `1`                 | Classic: one server at a time, starting another stops the running one.                      |
-| `N` (> 1)           | Up to N servers side by side.                                                               |
-| `0` / unset         | Unlimited.                                                                                  |
+| `models-max` | Behaviour                                                              |
+| ------------ | ---------------------------------------------------------------------- |
+| `1`          | Classic: one server at a time, starting another stops the running one. |
+| `N` (> 1)    | Up to N servers side by side.                                          |
+| `0` / unset  | Unlimited.                                                             |
 
 With more than one allowed, servers get the `[*]` port first, then the next free ports (`9931`, `9932`, `9933`, …). A per-model `port` is ignored in this mode.
 
@@ -231,19 +231,34 @@ The **Console** tab then shows an **Agent graph** (with a **Log** toggle):
 - **＋ Add agent** places a model from `models.ini` as a node with its own name, role and system prompt. The same model can be added several times: those nodes share one `llama-server` (each request carries its own system prompt) unless **Dedicated instance** is ticked, which starts a separate process on its own port.
 - Drag from a node's right **●** connector onto another node to connect them. A node can have several connections, and agents can call further agents (nesting stops at depth 4). Click a connection to choose how it is used:
 
-  | Mode       | What happens                                                                                                                                                                                                                                                                                  |
-  | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | **Tool**   | Default. A gets an `ask_<B>` tool and decides itself when to call it. Needs a model that calls tools reliably.                                                                                                                                                                                |
-  | **Pipe**   | A's finished result always goes to B, and B's output is what A's caller receives. Good for fixed chains (draft → translate → summarize).                                                                                                                                                      |
-  | **Review** | B always checks A's result. Unless B's first line contains the approve word (default `APPROVED`), B's notes go back to A in the same conversation and A revises, up to *max rounds* (default 3). A's caller receives the final result, with B's last notes attached if it was never approved. |
+    | Mode       | What happens                                                                                                                                                                                                                                                                                  |
+    | ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+    | **Tool**   | Default. A gets an `ask_<B>` tool and decides itself when to call it. Needs a model that calls tools reliably.                                                                                                                                                                                |
+    | **Pipe**   | A's finished result always goes to B, and B's output is what A's caller receives. Good for fixed chains (draft → translate → summarize).                                                                                                                                                      |
+    | **Review** | B always checks A's result. Unless B's first line contains the approve word (default `APPROVED`), B's notes go back to A in the same conversation and A revises, up to _max rounds_ (default 3). A's caller receives the final result, with B's last notes attached if it was never approved. |
 
-  Pipe and Review are run by the hub after the agent answers, so they work even with small models that rarely call tools. Several automatic connections from one node run in the order they were created. They apply when the hub runs a node as an agent, not to the node you are chatting with directly. Example: Boss → Coder as Tool, Coder → Tester as Review.
+    Pipe and Review are run by the hub after the agent answers, so they work even with small models that rarely call tools. Several automatic connections from one node run in the order they were created. They apply when the hub runs a node as an agent, not to the node you are chatting with directly. Example: Boss → Coder as Tool, Coder → Tester as Review.
+
 - **★ Main** is the node you chat with: **Chat (main)** opens its WebUI. Its server is started with an extra stdio MCP server called `agents` (LlamaRunner itself, `--mcp-bridge`) that exposes one `ask_<agent>` tool per connection. Calls run through a hub inside LlamaRunner (listens on the `[*]` host, random port, token-protected) and show up live in the graph and the activity strip.
 - Agents do not see your chat. Every delegation is a fresh conversation: the node's system prompt plus the task text.
 - **Start all** loads the workflow's servers one after another, main first, so each sees the VRAM left by the previous one.
 - Workflows are saved in `config/workflows.json`. Generated MCP configs go to `config/runtime/`.
 
 Requirements and caveats: delegation relies on tool calling, so use models with tool support and `jinja = true`. The `agents` MCP server uses llama-server's experimental `--mcp-servers-config` support. Restart the main server after changing its outgoing connections or switching the main node.
+
+### Example workflows
+
+Two ready-made workflows ship in `config/workflows.example.json`. They are loaded on first run (when there is no `config/workflows.json` yet), and you can add them again at any time with the workflow **＋** button → **Example: …**. Every node starts on one model, so all agents share a single server. The model is your last-used model, or the first one in `models.ini`. You can then give individual nodes a stronger model.
+
+| Workflow            | Nodes (★ = main)                                       | Connections                                                                                                |
+| ------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| **Coding team**     | ★ Lead, Coder, Debugger, Reviewer                      | Lead → Coder and Lead → Debugger as Tool; Coder → Reviewer and Debugger → Reviewer as Review (3 rounds)    |
+| **Daily assistant** | ★ Assistant, Writer, Editor, Analyst, Checker, Planner | Assistant → Writer / Analyst / Planner as Tool; Writer → Editor and Analyst → Checker as Review (2 rounds) |
+
+- **Coding team:** the Lead clarifies the request, writes a precise task and sends it to the Coder (new code) or the Debugger (errors). Their code is reviewed automatically for completeness, bugs, edge cases and security problems before the Lead gets it.
+- **Daily assistant:** the Assistant handles small things itself and sends emails and documents to the Writer, summaries, comparisons and calculations to the Analyst, and plans and checklists to the Planner. The Editor and Checker reject invented facts and unsupported claims.
+
+The main node's system prompt applies to your own chat only if you set it in your chat client (WebUI **Settings → System message**, or the external client). Copy it from the node's inspector.
 
 ### Using the agents from other chat clients
 
@@ -253,6 +268,8 @@ Any MCP client can take a node's place. It then gets that node's `ask_<agent>` t
 - **Copy MCP config (HTTP)** is for clients that connect by URL. It uses Streamable HTTP at `http://<[*] host>:<hub_port>/mcp/<workflow>/<node id>` with an `Authorization: Bearer <token>` header. Responses are plain JSON (no SSE), and CORS is allowed, so browser clients work too.
 
 The copied entry uses the `mcpServers` layout. Some clients name the keys differently (for example VS Code uses `servers`), so adjust the outer key if needed.
+
+**Long-running tasks.** Many clients stop a tool call after about 60 seconds, and a coding task with review rounds takes longer. An agent call from an outside client therefore waits at most the **Agent tool wait** from Settings (default 50 s). If the work isn't done by then, it answers "still working, job_id N" while the agents keep going. The model then calls the extra `check_agent_job` tool with that id, which waits again and returns the result when it's ready. Keep the setting below your client's tool timeout. A single HTTP client can override it with `?wait=<seconds>` on its URL. llama-server's own built-in bridge waits up to about 29 minutes, so no job checks are needed there.
 
 Copied configs keep working across restarts. The hub always uses the **Agent hub port** from Settings (default `9930`), and the token is kept in `config/runtime/hub_token` (git-ignored). To revoke every copied config, delete that file and re-copy. If the port is taken, the hub falls back to a random port and shows a warning. Copied configs will not match until the port is free again. While `models-max` is not `1`, the hub runs whenever LlamaRunner is open, so a client works even with no main server started. The agent nodes it calls must be running.
 
@@ -302,6 +319,7 @@ stop_on_exit = 1                    ; stop the server when the app closes
 mcp_config   = ./config/mcp.json
 use_mcp      = 0
 hub_port     = 9930                 ; agent hub for workflows (0 = random port)
+tool_wait    = 50                   ; s an outside agent call waits before answering "still working, job N"
 ```
 
 The checkboxes in the Settings tab save instantly. Paths need **Apply & save**.
@@ -321,6 +339,7 @@ update-llama-server.ps1 Auto-downloads latest llama.cpp Windows CUDA release
 config/models.ini       Example model presets
 config/settings.ini     Example settings
 config/mcp.json.example Example mcp
+config/workflows.example.json  Example agent workflows (Coding team, Daily assistant)
 ```
 
 ## Notes and limitations

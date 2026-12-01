@@ -8,6 +8,9 @@ mkdir dist\config
 mkdir dist\llama-server
 if errorlevel 1 goto :fail
 if exist config xcopy /e /i /y config dist\config
+rem never ship local state: hub token, generated MCP configs, personal workflows (workflows.example.json ships)
+if exist dist\config\runtime rmdir /s /q dist\config\runtime
+if exist dist\config\workflows.json del /q dist\config\workflows.json
 if exist llama-server xcopy /e /i /y llama-server dist\llama-server
 echo.
 echo Output: dist\LlamaRunner.exe  (title bar must say "llama-server runner v9")
