@@ -8,7 +8,8 @@ import secrets
 import sys
 import time
 import tkinter as tk
-from tkinter import messagebox
+import tkinter.font as tkfont
+from tkinter import messagebox, ttk
 from urllib.parse import quote
 
 from server.agents.hub import AgentHub, tool_name
@@ -192,11 +193,22 @@ class GraphMixin:
         act = tk.Frame(g, bg=T["term"], highlightthickness=1, highlightbackground=T["border"])
         act.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         act.grid_columnconfigure(0, weight=1)
-        self.g_act = tk.Text(act, height=6, bg=T["term"], fg=T["text"], font=F["mono_s"], wrap="none", state="disabled",
+        self.g_act = tk.Text(act, height=7, bg=T["term"], fg=T["text"], font=F["mono_s"], wrap="word", state="disabled",
                              relief="flat", bd=0, padx=10, pady=6, selectbackground="#264f78")
+        sy = ttk.Scrollbar(act, orient="vertical", command=self.g_act.yview)
+        self._g_act_follow = True  # stick to the newest entry until the user scrolls up
+
+        def on_scroll(first, last):
+            sy.set(first, last)
+            self._g_act_follow = float(last) >= 0.999
+        self.g_act.config(yscrollcommand=on_scroll)
         self.g_act.grid(row=0, column=0, sticky="ew")
+        sy.grid(row=0, column=1, sticky="ns")
         for tag, col in (("muted", T["muted"]), ("ok", T["ok"]), ("err", T["err"]), ("call", T["accent"])):
             self.g_act.tag_config(tag, foreground=col)
+        # wrapped lines start under the message, not under the timestamp
+        indent = tkfont.Font(font=F["mono_s"]).measure("00:00:00  ")
+        self.g_act.tag_config("entry", lmargin2=indent, spacing1=2)
         self._g_activity([("Agent activity appears here.", "muted")])
         self.after(150, self._g_poll)
         return g
@@ -277,14 +289,16 @@ class GraphMixin:
 
     def _g_activity(self, parts):
         t = self.g_act
+        follow = self._g_act_follow  # yview() is unreliable here: wrapped lines are laid out lazily
         t.config(state="normal")
         if t.index("end-1c") != "1.0":
-            t.insert("end", "\n")
+            t.insert("end", "\n", "entry")
         for text, tag in parts:
-            t.insert("end", text, tag)
+            t.insert("end", text, ("entry", tag) if tag else "entry")
         if int(t.index("end-1c").split(".")[0]) > 400:
             t.delete("1.0", "101.0")
-        t.see("end")
+        if follow:
+            t.yview_moveto(1.0)
         t.config(state="disabled")
 
     def _g_hit(self, x, y):
@@ -817,8 +831,8 @@ class GraphMixin:
         k = (ev["wf"], ev["from"], ev["to"])
         if ev["kind"] == "start":
             self.g_active[k] = self.g_active.get(k, 0) + 1
-            self._g_activity([(ts, "muted"), (f"{nm(ev['from'])} → {nm(ev['to'])}  ", "call"), (_short(ev["text"], 220), None)])
+            self._g_activity([(ts, "muted"), (f"{nm(ev['from'])} → {nm(ev['to'])}  ", "call"), (_short(ev["text"], 600), None)])
         else:
             self.g_active[k] = max(0, self.g_active.get(k, 0) - 1)
             self._g_activity([(ts, "muted"), (f"{nm(ev['to'])} → {nm(ev['from'])}  ", "err" if ev["error"] else "ok"),
-                              (("✗" if ev["error"] else "✓") + f" {ev['secs']:.1f}s  ", "muted"), (_short(ev["text"], 220), None)])
+                              (("✗" if ev["error"] else "✓") + f" {ev['secs']:.1f}s  ", "muted"), (_short(ev["text"], 600), None)])
