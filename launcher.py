@@ -5,6 +5,11 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--mcp-bridge
     from server.agents.bridge import main as _bridge_main
     sys.exit(_bridge_main(sys.argv[2:]))
 
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--send-ctrl-c":
+    # helper for a graceful server stop: delivers Ctrl+C to the console of the given pid; no UI
+    from server.ctrl_c import send_ctrl_c_main as _ctrl_c_main
+    sys.exit(_ctrl_c_main(sys.argv[2:]))
+
 import tkinter as tk
 from tkinter import messagebox, ttk
 import tkinter.font as tkfont

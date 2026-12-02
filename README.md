@@ -204,6 +204,7 @@ ctx-size = 65536
 - Value flags such as `flash-attn = on` are passed through as written.
 - **Empty values are ignored**, so `mmproj =` will not produce a dangling `--mmproj`.
 - `mcp`, `load-on-startup` and `stop-timeout` are app-level keys and are never passed to `llama-server`.
+- `stop-timeout` is the number of seconds to wait for a clean exit after **Stop** before force-killing (default `10`, `0` = kill at once). It is on the Advanced page under *Server, API & security*.
 
 ## MCP
 
@@ -347,7 +348,7 @@ config/workflows.example.json  Example agent workflows (Coding team, Daily assis
 ## Notes and limitations
 
 - **Windows only.** Process control relies on `taskkill`, and there are a few Windows-specific touches (dark title bar, Explorer integration).
-- **Stop is a hard kill** (`taskkill /T /F`), not a graceful shutdown.
+- **Stop is graceful first.** LlamaRunner sends the server a Ctrl+C, the same as pressing it in a terminal, so it can finish and shut down cleanly. If it hasn't exited after `stop-timeout` seconds (default 10, set per model or in `[*]`; `0` = kill at once), it is force-killed (`taskkill /T /F`). Pressing **Stop** again while it waits forces it immediately. Closing the app stops all servers this way in parallel, and waits at most 15 s.
 - **Single model by default.** With `models-max = 1` in `[*]`, starting a second model stops the first. See [Agent workflows](#agent-workflows) for running several.
 - Per-model environment variables (for example `CUDA_VISIBLE_DEVICES`) are not supported yet.
 - Flag names are passed through as written, so use the names your `llama-server` build understands (`llama-server --help`).

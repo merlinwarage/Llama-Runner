@@ -9,7 +9,14 @@ from bench_panel import resolve_path
 from tkinter import messagebox
 
 from server.args import browse_host, build_args, join_base, server_addr, unquote
-from server.constants import EXE_KEY, GLOBAL, IS_WIN, NEW_GROUP, NO_WINDOW, OK_RE, PP_RE, TG_RE
+from server.constants import EXE_KEY, GLOBAL, IS_WIN, NO_WINDOW, OK_RE, PP_RE, TG_RE
+from server.ctrl_c import allow_ctrl_c_in_children, request_stop
+
+# Own hidden console, but NOT a new process group: CREATE_NEW_PROCESS_GROUP disables Ctrl+C in the child,
+# and Ctrl+C is how llama-server shuts down cleanly (see server/ctrl_c.py).
+SPAWN_FLAGS = NO_WINDOW
+DEFAULT_STOP_TIMEOUT = 10.0   # s; per model / [*] key 'stop-timeout'
+SHUTDOWN_WAIT = 15.0          # s at most that closing the app waits for clean exits
 from server.netutil import open_url, port_busy
 
 
@@ -133,9 +140,10 @@ class ProcessMixin:
         r.pp = r.tg = ""
         r.stopping, r.code, r.probing = False, None, False
         self._log(name, f"\u276F {subprocess.list2cmdline(cmd)}\n", "cmd")
+        allow_ctrl_c_in_children()
         try:
             r.proc = subprocess.Popen(cmd, cwd=os.path.dirname(exe) or None, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                      stdin=subprocess.DEVNULL, creationflags=NO_WINDOW | NEW_GROUP, bufsize=0)
+                                      stdin=subprocess.DEVNULL, creationflags=SPAWN_FLAGS, bufsize=0)
         except Exception as e:
             r.proc = None
             self._fail(name, f"Cannot start llama-server: {e}")
@@ -179,14 +187,54 @@ class ProcessMixin:
             return
         if not r.alive():
             return
+        if r.stopping:  # second Stop while waiting for a clean exit: force it now
+            self._log(name, "[force-stopping]\n", "warn")
+            threading.Thread(target=self._kill, args=(r.proc,), daemon=True).start()
+            return
         r.stopping = True
-        self._log(name, "[stopping...]\n", "info")
-        threading.Thread(target=self._kill, args=(r.proc,), daemon=True).start()
+        timeout = self.stop_timeout(r.model)
+        self._log(name, f"[stopping... Ctrl+C sent, waiting up to {timeout:g}s for a clean exit; Stop again to force]\n"
+                  if timeout else "[stopping...]\n", "info")
+        threading.Thread(target=self._graceful_stop, args=(name, r.proc, timeout), daemon=True).start()
+
+    def stop_timeout(self, model):
+        """Seconds to wait for a clean exit: 'stop-timeout' of the model (or [*]); 0 = force-kill at once."""
+        try:
+            return max(0.0, float(unquote(self.merged(model).get("stop-timeout", "")) or DEFAULT_STOP_TIMEOUT))
+        except ValueError:
+            return DEFAULT_STOP_TIMEOUT
+
+    def _graceful_stop(self, name, proc, timeout):
+        """Worker thread: Ctrl+C, wait, then force. Messages go through the queue to the Tk thread."""
+        if timeout and request_stop(proc, self.app_dir):
+            try:
+                proc.wait(timeout)
+                return
+            except subprocess.TimeoutExpired:
+                self.q.put((name, proc, "log", f"[no clean exit after {timeout:g}s, force-stopping]"))
+        elif timeout:
+            self.q.put((name, proc, "log", "[could not send Ctrl+C, force-stopping]"))
+        self._kill(proc)
 
     def shutdown(self):
-        for r in self.runners.values():
-            if r.alive():
-                self._kill(r.proc)
+        """App exit: ask every server to stop cleanly in parallel, force the ones still running at the deadline."""
+        procs = [(r.proc, self.stop_timeout(r.model)) for r in self.runners.values() if r.alive()]
+        sent = []
+        threads = [threading.Thread(target=lambda p=p, t=t: sent.append(p) if t and request_stop(p, self.app_dir) else None,
+                                    daemon=True) for p, t in procs]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(15)
+        deadline = time.time() + min(SHUTDOWN_WAIT, max((t for _p, t in procs), default=0))
+        for p, _t in procs:
+            if p in sent:
+                try:
+                    p.wait(max(0.0, deadline - time.time()))
+                    continue
+                except subprocess.TimeoutExpired:
+                    pass
+            self._kill(p)
         self.stop_hub()
 
     def open_webui(self):

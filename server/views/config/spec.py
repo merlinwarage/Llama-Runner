@@ -246,6 +246,7 @@ cors-methods | t | Allowed CORS methods
 cors-headers | t | Allowed CORS headers
 cors-credentials | b | Allow CORS credentials (default enabled)
 timeout | t | Read/write timeout in seconds (default 3600)
+stop-timeout | t | LlamaRunner: seconds to wait for a clean exit after Stop (Ctrl+C) before force-killing; 0 = kill at once (default 10)
 sse-ping-interval | t | SSE ping interval in seconds (-1 disabled, default 30)
 api-key | t | API key(s), comma-separated
 api-key-file | p | File with API keys, one per line

@@ -6,6 +6,7 @@ No tkinter imports here: this runs as a short-lived child process.
 import io
 import json
 import os
+import signal
 import sys
 import threading
 import urllib.parse
@@ -32,6 +33,9 @@ def main(argv):
         print("usage: --mcp-bridge <hub_url> <workflow> <node>", file=sys.stderr)
         return 2
     base, wf, node = argv[0].rstrip("/"), argv[1], argv[2]
+    # LlamaRunner stops llama-server with Ctrl+C on its console, which this child shares: ignore it and exit
+    # when llama-server closes our stdin, so its own MCP shutdown is not disturbed
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
     token = os.environ.get("LLR_HUB_TOKEN", "")
     fin, fout = _std_streams()
     wlock = threading.Lock()
