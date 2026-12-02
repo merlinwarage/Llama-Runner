@@ -971,6 +971,9 @@ class GraphMixin:
                 changed = True
             if self._g_poll_n % 7 == 0:
                 self._sync_console_mode()
+                av = getattr(self, "agentic_var", None)
+                if av is not None and av.get() != (1 if self.multi_mode() else 0):
+                    av.set(1 if self.multi_mode() else 0)  # follows models.ini edits made elsewhere
                 if self.multi_mode():
                     try:
                         self.ensure_hub()  # keep the hub up so external MCP clients work without a main server

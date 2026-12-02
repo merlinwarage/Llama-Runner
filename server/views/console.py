@@ -21,7 +21,7 @@ class ConsoleMixin:
         self.mode_bar = tk.Frame(page, bg=T["bg"])
         self.mode_bar.grid(row=0, column=0, sticky="ew", padx=18, pady=(0, 8))
         self.mode_btns = {}
-        for mode, text in (("graph", "◆ Agent graph"), ("log", "▤ Log")):
+        for mode, text in (("log", "▤ Log"), ("graph", "◆ Agent graph")):
             b = self.Btn(self.mode_bar, text, lambda m=mode: self.set_console_mode(m), T["panel2"], T["hover"], font=F["small_b"],
                          padx=10, pady=3)
             b.pack(side="left", padx=(0, 4))

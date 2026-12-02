@@ -11,7 +11,8 @@ from tkinter import filedialog
 from tkinter import messagebox
 from tkinter import ttk
 
-from server.constants import IS_WIN, NO_WINDOW
+from server.constants import GLOBAL, IS_WIN, NO_WINDOW
+from server.ini_doc import parse_kv
 from server.settings_store import write_setting
 from server.widgets.tooltip import Tooltip
 
@@ -33,8 +34,8 @@ class SettingsMixin:
                 ("models_ini", "Models config (models.ini)", "file", "shared with the Benchmark menu"),
                 ("extra_args", "Extra args for every server", "text", "raw, appended to every command (e.g. --no-webui --metrics)"),
                 ("mcp_config", "MCP config path", "file", "passed as --mcp-servers-config; relative = app folder, then llama-server folder"),
-                ("hub_port", "Agent hub port", "text", "agents MCP hub (models-max != 1); keep it fixed so copied MCP configs stay valid, 0 = random"),
-                ("tool_wait", "Agent tool wait (s)", "text", "an outside client's agent call answers 'still working' after this; keep below the client's tool timeout")]
+                ("hub_port", "Agent hub port", "text", "keep fixed so copied MCP configs stay valid; 0 = random"),
+                ("tool_wait", "Agent tool wait (s)", "text", "keep below your chat client's tool timeout")]
         for i, (key, label, kind, hint) in enumerate(rows):
             var = tk.StringVar(value=self.s[key])
             self.svars[key] = var
@@ -52,8 +53,17 @@ class SettingsMixin:
             var.trace_add("write", self._save_checks)
             tk.Checkbutton(form, text=label, variable=var, bg=T["term"], fg=T["text"], selectcolor=T["panel2"],
                            activebackground=T["term"], activeforeground=T["text"], font=F["ui"], bd=0, highlightthickness=0,
-                           cursor="hand2").grid(row=len(rows) + j, column=1, sticky="w", pady=4)
-        tk.Frame(form, height=8, bg=T["term"]).grid(row=len(rows) + len(checks))
+                           cursor="hand2").grid(row=len(rows) + j, column=1, columnspan=3, sticky="w", pady=4)
+        # agentic mode is not a settings.ini key: it is [*] models-max in models.ini (0 = on, 1 = off), shown live
+        self.agentic_var = tk.IntVar(value=1 if self.multi_mode() else 0)
+        r = len(rows) + len(checks)
+        tk.Checkbutton(form, text="Agentic mode: run several models side by side and show the Agent graph",
+                       variable=self.agentic_var, command=lambda: self.set_agentic(bool(self.agentic_var.get())),
+                       bg=T["term"], fg=T["text"], selectcolor=T["panel2"], activebackground=T["term"], activeforeground=T["text"],
+                       font=F["ui"], bd=0, highlightthickness=0, cursor="hand2").grid(row=r, column=1, columnspan=3, sticky="w", pady=(4, 0))
+        tk.Label(form, text="sets models-max in models.ini [*]: on = 0 (unlimited), off = 1 (one model at a time)", bg=T["term"],
+                 fg=T["muted"], font=F["small"], anchor="w").grid(row=r + 1, column=1, columnspan=3, sticky="w", padx=(24, 0), pady=(0, 4))
+        tk.Frame(form, height=8, bg=T["term"]).grid(row=r + 2)
         bar = tk.Frame(page, bg=T["bg"])
         bar.grid(row=1, column=0, sticky="ew", padx=18, pady=12)
         self.Btn(bar, "\U0001F4BE Apply & save", self.apply_settings, T["accent_bg"], "#388bfd", fg="white", font=F["bold"]).pack(side="left")
@@ -113,6 +123,46 @@ class SettingsMixin:
         self.s.update(vals)
         self._after_change()
         self.flash("Setting saved")
+
+    def set_agentic(self, on):
+        """Agentic mode = [*] models-max in models.ini: 0 (unlimited, Agent graph shown) or 1 (one model at a time)."""
+        if on == self.multi_mode():
+            return
+        if self.dirty and not self._confirm_leave():
+            self.agentic_var.set(0 if on else 1)
+            return
+        want = "0" if on else "1"
+        if not self.doc.has(GLOBAL):
+            self.doc.add(GLOBAL, [])
+        lines, found = self.doc.body(GLOBAL), False
+        for i, ln in enumerate(lines):
+            kv = parse_kv(ln)
+            if kv and kv[0].lstrip("-") == "models-max":
+                lines[i], found = f"models-max = {want}", True
+        if not found:
+            while lines and not lines[-1].strip():
+                lines.pop()
+            lines.append(f"models-max = {want}")
+        self.doc.set_body(GLOBAL, lines)
+        if not self._write_ini():
+            self.reload_ini()  # drop the unsaved change, keep the checkbox truthful
+            self.agentic_var.set(1 if self.multi_mode() else 0)
+            return
+        if self.selected == GLOBAL:
+            self._load_form()
+        for n in self.items:
+            self._refresh_item(n)
+        if self.on_ini_changed:
+            self.on_ini_changed(self.ini_path)
+        if on:
+            self.console_mode = "graph"
+        self._sync_console_mode()
+        running = self.running_count()
+        if not on and running > 1:
+            self.flash(f"Agentic mode off (models-max = 1). {running} servers are still running until you stop them.",
+                       self.T["warn"])
+        else:
+            self.flash(f"Agentic mode {'on' if on else 'off'}: models-max = {want} in [*]")
 
     def apply_settings(self):
         v = {k: (var.get() if isinstance(var, tk.IntVar) else var.get().strip()) for k, var in self.svars.items()}

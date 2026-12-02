@@ -216,6 +216,8 @@ Then override per model in its **Config** tab (`default` / `on` / `off`). The ch
 
 ## Agent workflows
 
+Turn on **Agentic mode** in **Settings** to enable this. The switch sets `models-max` in the `[*]` section of `models.ini`: on = `0`, off = `1`. Editing the value by hand works too, and the switch follows it.
+
 `models-max` in `[*]` decides how many servers may run at once:
 
 | `models-max` | Behaviour                                                              |
@@ -226,7 +228,7 @@ Then override per model in its **Config** tab (`default` / `on` / `off`). The ch
 
 With more than one allowed, servers get the `[*]` port first, then the next free ports (`9931`, `9932`, `9933`, …). A per-model `port` is ignored in this mode.
 
-The **Console** tab then shows an **Agent graph** (with a **Log** toggle):
+The **Console** tab then shows **Log** and **Agent graph** tabs:
 
 - **＋ Add agent** places a model from `models.ini` as a node with its own name, role and system prompt. The same model can be added several times: those nodes share one `llama-server` (each request carries its own system prompt) unless **Dedicated instance** is ticked, which starts a separate process on its own port.
 - Drag from a node's right **●** connector onto another node to connect them. A node can have several connections, and agents can call further agents (nesting stops at depth 4). Click a connection to choose how it is used:
