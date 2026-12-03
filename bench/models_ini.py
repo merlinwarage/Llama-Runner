@@ -3,7 +3,9 @@ import configparser
 import os
 import shutil
 
-from bench.constants import FLAGS, INHERIT
+import re
+
+from bench.constants import FA_OK, FLAGS, INHERIT, NUM_LIST
 from bench.settings_store import norm
 
 
@@ -40,11 +42,34 @@ def load_models(path):
         models[sec] = merged
     return glob_opts, models
 
+# models.ini key aliases (llama-server long/short names) for the bench flags we inherit
+ALIASES = {"fa": ("fa", "flash-attn"), "n-gpu-layers": ("n-gpu-layers", "ngl"), "n-cpu-moe": ("n-cpu-moe", "ncmoe"),
+           "cache-type-k": ("cache-type-k", "ctk"), "cache-type-v": ("cache-type-v", "ctv")}
+_FA_MAP = {"true": "1", "false": "0", "yes": "1", "no": "0", "enabled": "1", "disabled": "0"}
+_TYPE_RE = re.compile(r"^[A-Za-z0-9_]+$")
+
+
+def _inherit_ok(key, v):
+    """Server-only values llama-bench rejects (e.g. ngl=auto, threads=-1) are not inherited."""
+    if key == "fa":
+        return v.lower() in FA_OK
+    if key.startswith("cache-type"):
+        return bool(_TYPE_RE.match(v))
+    return bool(NUM_LIST.match(v))
+
+
 def effective(cfg, model_opts):
     vals = {}
     for key, _ in FLAGS:
-        v = (cfg["bench"].get(key) or "").strip()
+        v = norm(cfg["bench"].get(key))
         if not v and key in INHERIT:
-            v = (model_opts.get(key) or "").strip()
-        vals[key] = norm(v)
+            for alias in ALIASES.get(key, (key,)):
+                v = norm(model_opts.get(alias))
+                if v:
+                    break
+            if key == "fa":
+                v = _FA_MAP.get(v.lower(), v)
+            if v and not _inherit_ok(key, v):
+                v = ""
+        vals[key] = v
     return vals

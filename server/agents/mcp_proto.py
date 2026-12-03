@@ -2,6 +2,7 @@
 Only tools are offered. No tkinter imports: the bridge runs this in a child process.
 """
 PROTOCOL = "2025-06-18"
+KNOWN_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
 SERVER_INFO = {"name": "llamarunner-agents", "version": "1.1"}
 
 
@@ -15,7 +16,8 @@ def handle(msg, list_tools, call_tool):
         return None  # notifications (initialized, cancelled, ...)
     try:
         if method == "initialize":
-            res = {"protocolVersion": params.get("protocolVersion") or PROTOCOL,
+            want = params.get("protocolVersion") if isinstance(params, dict) else None
+            res = {"protocolVersion": want if want in KNOWN_PROTOCOLS else PROTOCOL,
                    "capabilities": {"tools": {"listChanged": False}}, "serverInfo": SERVER_INFO}
         elif method == "tools/list":
             res = {"tools": list_tools()}

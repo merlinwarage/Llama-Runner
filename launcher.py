@@ -17,7 +17,7 @@ import tkinter.font as tkfont
 from bench_panel import BenchPanel
 from server_panel import ServerPanel
 
-VERSION = "v11.0.0"
+VERSION = "v11.2.0"
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 LOG = os.path.join(APP_DIR, "runner.log")
 
@@ -75,12 +75,23 @@ class App(tk.Tk):
         self._bind_keys()
         self.after(100, lambda: dark_titlebar(self))
         self.protocol("WM_DELETE_WINDOW", self.on_close)
-        ver_file = os.path.join(APP_DIR, ".llama_cpp-version")
-        if not os.path.exists(ver_file):
-            ps_cmd = (
-                f'powershell -ExecutionPolicy Bypass -File "{os.path.join(APP_DIR, "llama-server", "update-llama-server.ps1")}"'
-            )
-            subprocess.Popen(ps_cmd, shell=True, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        self.after(300, self._first_run_update)
+
+    def _first_run_update(self):
+        """First run (no llama-server yet): fetch it with the in-app updater, so it is tracked (progress in Settings,
+        on_close warns). The script writes its version file next to itself, in llama-server/."""
+        if os.name != "nt":
+            return
+        d = os.path.join(APP_DIR, "llama-server")
+        if os.path.exists(os.path.join(d, ".llama_cpp-version")) or not os.path.isfile(os.path.join(d, "update-llama-server.ps1")):
+            return
+        try:
+            _shown, exe, _own = self.srv.server_exe({})
+            if os.path.isfile(exe):
+                return  # a llama-server is already configured
+            self.srv._update_llama_server()
+        except Exception:
+            pass
 
     def _style(self):
         st = ttk.Style(self)
@@ -165,6 +176,10 @@ class App(tk.Tk):
 
     def sync_bench(self, path):
         try:
+            same = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+            cur = self.bench.cfg["paths"]["models_ini"]
+            if cur and same(os.path.join(APP_DIR, os.path.expandvars(cur.strip('"'))), path):
+                return  # same file: keep the stored (possibly relative) path
             self.bench.cfg["paths"]["models_ini"] = path
             self.bench.vars[("paths", "models_ini")].set(path)
         except Exception:
@@ -199,13 +214,19 @@ class App(tk.Tk):
         if self.srv.updating() and not messagebox.askyesno(
                 "Update running", "llama-server is being updated.\nQuitting now can leave a half-installed build. Quit anyway?"):
             return
+        try:  # agent inspector edits are saved on a 500 ms timer / on focus-out: flush them now
+            self.srv._g_apply_name()
+            self.srv._g_flush_save()
+        except Exception:
+            pass
+        # ask everything first: once servers are stopped, answering No would leave the app open with them dead
+        if self.srv.dirty and not messagebox.askyesno("Unsaved changes", "Exit and discard unsaved config changes?"):
+            return
         n = self.srv.running_count()
         if n and self.srv.s.get("stop_on_exit", "1") == "1":
             if not messagebox.askyesno("Server running", "A llama-server process is still running.\nStop it and exit?"):
                 return
             self.srv.shutdown()
-        if self.srv.dirty and not messagebox.askyesno("Unsaved changes", "Exit and discard unsaved config changes?"):
-            return
         self.bench.stop()
         self.destroy()
 

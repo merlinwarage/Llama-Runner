@@ -1,9 +1,8 @@
 """cmdline (split from bench_panel.py)"""
-import shlex
 
 from bench.constants import FLAGS
 from bench.models_ini import effective
-from bench.settings_store import norm
+from bench.settings_store import norm, split_extra
 
 
 def build_args(model_path, vals, extra, over=None):
@@ -13,7 +12,7 @@ def build_args(model_path, vals, extra, over=None):
         v = norm(over[key]) if key in over else vals.get(key, "")
         if v:
             args += [flag, v]
-    return args + (shlex.split(extra) if extra.strip() else [])
+    return args + split_extra(extra)
 
 def build_plan(mode, cfg, model_opts):
     vals = effective(cfg, model_opts)

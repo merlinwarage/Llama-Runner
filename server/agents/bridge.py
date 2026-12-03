@@ -14,6 +14,8 @@ import urllib.request
 
 from server.agents import mcp_proto
 
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # the hub is local: bypass system proxies
+
 
 def _std_streams():
     """Binary stdin/stdout, also in a windowed (no console) frozen build where sys.stdin/stdout can be None."""
@@ -50,7 +52,7 @@ def main(argv):
         req = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode("utf-8"),
                                      headers={"X-LLR-Token": token, "Content-Type": "application/json"},
                                      method="GET" if body is None else "POST")
-        with urllib.request.urlopen(req, timeout=None) as r:
+        with _LOCAL.open(req, timeout=None) as r:
             return json.loads(r.read())
 
     def list_tools():

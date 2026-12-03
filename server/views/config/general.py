@@ -118,6 +118,8 @@ class ConfigGeneralMixin:
                 var.trace_add("write", self._on_change)
                 w = self._combo(cell, var, choices) if choices else self._entry(cell, var)
                 w.pack(fill="x", ipady=2 if choices else 3)
+                if choices:
+                    w.bind("<MouseWheel>", self._adv_wheel)  # scroll the page, don't step the value
         # MCP override + flags
         # MCP / load mode / tri-state flags: one row, label above control, hint at the right of the label
         row = tk.Frame(card, bg=T["panel"])
@@ -134,7 +136,9 @@ class ConfigGeneralMixin:
                 var = tk.StringVar()
                 self.fvars[key] = var
             var.trace_add("write", self._on_change)
-            self._combo(cell, var, vals, state="readonly").pack(fill="x", ipady=2)
+            cb = self._combo(cell, var, vals, state="readonly")
+            cb.pack(fill="x", ipady=2)
+            cb.bind("<MouseWheel>", self._adv_wheel)
             
         tk.Label(page, text="OTHER PARAMETERS  \u00B7  one 'key = value' per line, flags without dashes (e.g. cache-reuse = 256, ctx-checkpoints = 32). ; or # starts a comment",
                  bg=T["bg"], fg=T["muted"], font=F["small_b"], anchor="w").grid(row=1, column=0, sticky="ew", padx=18, pady=(10, 4))
@@ -149,7 +153,7 @@ class ConfigGeneralMixin:
         self.extra.grid(row=0, column=0, sticky="nsew")
         esy.grid(row=0, column=1, sticky="ns")
         for ev in ("<KeyRelease>", "<<Paste>>", "<<Cut>>"):
-            self.extra.bind(ev, lambda e: self.after(1, self._on_change))
+            self.extra.bind(ev, lambda e: self.after(1, self._on_extra))
 
         tk.Label(page, text="COMMAND (with global [*] defaults applied)", bg=T["bg"], fg=T["muted"], font=F["small_b"],
                  anchor="w").grid(row=3, column=0, sticky="ew", padx=18, pady=(10, 4))

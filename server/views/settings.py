@@ -156,6 +156,8 @@ class SettingsMixin:
             self.on_ini_changed(self.ini_path)
         if on:
             self.console_mode = "graph"
+        else:
+            self.stop_hub()  # no agents without several servers; the graph poll restarts it when turned back on
         self._sync_console_mode()
         running = self.running_count()
         if not on and running > 1:
@@ -182,6 +184,9 @@ class SettingsMixin:
             return
         hub_changed = hub_port != self.s.get("hub_port")
         old_ini = self.s["models_ini"]
+        # ask before anything is written: cancelling afterwards would leave settings.ini half-applied
+        if (v["models_ini"] or "models.ini") != old_ini and self.dirty and not self._confirm_leave():
+            return
         try:
             write_setting(self.settings_path, "server", {"server_exe": v["server_exe"] or "llama-server.exe", "extra_args": v["extra_args"],
                                                          "open_browser": int(v["open_browser"]), "stop_on_exit": int(v["stop_on_exit"]),
@@ -200,8 +205,6 @@ class SettingsMixin:
         if hub_was_running:
             self.stop_hub()  # restarted on the new port by the graph view; running main servers need a restart
         if self.s["models_ini"] != old_ini:
-            if self.dirty and not self._confirm_leave():
-                return
             self.reload_ini()
             if self.on_ini_changed:
                 self.on_ini_changed(self.ini_path)

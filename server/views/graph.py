@@ -381,6 +381,22 @@ class GraphMixin:
     def _g_runner(self, node):
         return self.runners.get(runner_key(node))
 
+    def _g_leave_form(self):
+        """Commit pending inspector edits and detach the form from its node. Must run BEFORE the active workflow
+        changes: node ids repeat across workflows (n1, n2, ...), so a late flush would write into the wrong node."""
+        self._g_apply_name()
+        self._g_flush_save()
+        self.g_form_nid = None
+        self.g_sel = None
+
+    def _g_stop_orphans(self):
+        """Stop running dedicated instances ('model#node') that no node of any workflow refers to any more: they have
+        no sidebar entry and no graph node, so nothing else could stop them."""
+        used = {runner_key(n) for wf in self.wstore.data["workflows"].values() for n in wf["nodes"].values()}
+        for k, r in list(self.runners.items()):
+            if "#" in k and k not in used and (r.alive() or r.state == "waiting"):
+                self.stop(k)
+
     def _g_save(self):
         try:
             self.wstore.save()
@@ -420,10 +436,15 @@ class GraphMixin:
         if not hasattr(self, "g_canvas"):
             return
         T, F, c = self.T, self.F, self.g_canvas
+        self._g_draw_job = None
         c.delete("all")
         wf = self.wstore.wf()
         name = self.wstore.active
         nodes = wf["nodes"]
+        have = set(self.doc.names())
+        key_count = {}
+        for o in nodes.values():
+            key_count[runner_key(o)] = key_count.get(runner_key(o), 0) + 1
         busy = {b for (w, a, b), n in self.g_active.items() if w == name and n > 0}
         for a, b in wf["edges"]:
             na, nb = nodes[a], nodes[b]
@@ -454,7 +475,7 @@ class GraphMixin:
             r = self._g_runner(n)
             st = r.state if r else "idle"
             alive = bool(r and r.alive())
-            missing = not self.doc.has(n["model"])
+            missing = n["model"] not in have
             sel = self.g_sel == ("node", nid)
             outline = T["accent"] if sel else T["warn"] if nid in busy else T["border"]
             _rrect(c, x, y, x + NW, y + NH, 12, fill=T["panel"], outline=outline, width=2 if (sel or nid in busy) else 1, tags=tag)
@@ -474,7 +495,7 @@ class GraphMixin:
                 info = "stopped"
             if n.get("dedicated"):
                 info += "  · dedicated"
-            elif sum(1 for o in nodes.values() if runner_key(o) == runner_key(n)) > 1:
+            elif key_count.get(runner_key(n), 0) > 1:
                 info += "  · shared"
             c.create_text(x + 12, y + 61, text=_short(info, 40), anchor="w", fill=T["muted"], font=F["small"], tags=tag)
             c.create_oval(x - PORT_R, y + NH / 2 - PORT_R, x + PORT_R, y + NH / 2 + PORT_R, fill=T["panel2"], outline=T["border"], tags=tag)
@@ -489,6 +510,11 @@ class GraphMixin:
             na = nodes.get(a)
             if na:
                 c.create_line(na["x"] + NW, na["y"] + NH / 2, mx, my, fill=T["accent"], width=2, dash=(4, 3), arrow="last")
+
+    def _g_draw_soon(self):
+        """Redraw once when Tk is idle: mouse motion fires far faster than a full redraw needs."""
+        if not getattr(self, "_g_draw_job", None):
+            self._g_draw_job = self.after_idle(self._g_draw)
 
     # ------------------------------------------------------------------ mouse
     def _g_xy(self, e):
@@ -528,7 +554,7 @@ class GraphMixin:
                 self.g_drag = d[:4] + (True,)
         elif d[0] == "link":
             self.g_drag = ("link", d[1], x, y)
-        self._g_draw()
+        self._g_draw_soon()
 
     def _g_release(self, e):
         d, self.g_drag = self.g_drag, None
@@ -656,6 +682,8 @@ class GraphMixin:
             return
         self.wstore.update_node(n["id"], **kw)
         self._g_save()
+        if "model" in kw or "dedicated" in kw:
+            self._g_stop_orphans()
         self._g_status()
         self._g_draw()
 
@@ -717,10 +745,13 @@ class GraphMixin:
             self.wstore.delete_edge(*s[1])
         else:
             n = self._g_node(s[1])
-            if not n or not messagebox.askyesno("Delete agent", f"Remove '{n['name']}' from this workflow?\n(its server keeps running)"):
+            note = "its dedicated server is stopped" if n.get("dedicated") else "its server keeps running"
+            if not messagebox.askyesno("Delete agent", f"Remove '{n['name']}' from this workflow?\n({note})"):
                 return
+            self.g_form_nid = None
             self.wstore.delete_node(s[1])
         self._g_save()
+        self._g_stop_orphans()
         self._g_select(None)
         self._g_draw()
 
@@ -790,7 +821,7 @@ class GraphMixin:
         self.g_wf_var.set(self.wstore.active)
 
     def _g_switch_wf(self):
-        self._g_flush_save()
+        self._g_leave_form()
         self.wstore.set_active(self.g_wf_var.get())
         self._g_save()
         self._g_select(None)
@@ -820,6 +851,7 @@ class GraphMixin:
     def _g_new_wf(self):
         name = self._g_ask_wf_name("New workflow", "")
         if name:
+            self._g_leave_form()
             self.wstore.add_workflow(name)
             self._g_save()
             self._g_refresh_wf_combo()
@@ -830,7 +862,7 @@ class GraphMixin:
         wf = self.wstore.examples().get(name)
         if not wf:
             return
-        self._g_flush_save()
+        self._g_leave_form()
         used = self.wstore.import_workflow(name, wf)
         self._g_fix_models()
         self._g_save()
@@ -857,10 +889,13 @@ class GraphMixin:
             self.flash("Renamed. Restart the main server so its agents tool points at the new name", self.T["warn"])
 
     def _g_delete_wf(self):
-        if not messagebox.askyesno("Delete workflow", f"Delete workflow '{self.wstore.active}'?\n(running servers keep running)"):
+        if not messagebox.askyesno("Delete workflow", f"Delete workflow '{self.wstore.active}'?\n"
+                                   "(shared servers keep running; its dedicated instances are stopped)"):
             return
+        self._g_leave_form()
         self.wstore.delete_workflow(self.wstore.active)
         self._g_save()
+        self._g_stop_orphans()
         self._g_refresh_wf_combo()
         self._g_select(None)
         self._g_draw()
@@ -929,6 +964,7 @@ class GraphMixin:
             r = self.runners.get(k)
             if r and (r.alive() or r.state == "waiting"):
                 self.stop(k)
+        self._g_stop_orphans()
 
     def wf_open_main(self):
         wf = self.wstore.wf()
@@ -980,21 +1016,23 @@ class GraphMixin:
                     except OSError as e:
                         if self._g_poll_n % 140 == 0:
                             self.flash(f"Agent hub could not start: {e}", self.T["err"])
+                elif self.hub:
+                    self.stop_hub()  # agentic mode off (also via a models.ini edit elsewhere): stop listening
                 g = self.doc.dict(GLOBAL) if self.doc.has(GLOBAL) else {}
                 mm = self.models_max()
                 self.g_info.config(text=f"models-max {mm or INF}  ·  ports from {unquote(g.get('port', '')) or '8080'}"
                                         + ("" if self.multi_mode() else "  ·  one at a time")
                                         + (f"  ·  ⚠ {self.wstore.error}" if self.wstore.error else ""),
                                    fg=self.T["warn"] if not self.multi_mode() or self.wstore.error else self.T["muted"])
-            if changed and self.g_canvas.winfo_ismapped() and not self.g_drag:
+            if changed and self.tab == "console" and self.g_canvas.winfo_ismapped() and not self.g_drag:
                 self._g_draw()
                 self._g_status()
         finally:
             self.after(150, self._g_poll)
 
     def _g_event(self, ev):
-        wf = self.wstore.snapshot(ev["wf"])
-        nm = lambda nid: wf["nodes"].get(nid, {}).get("name", nid)
+        nodes = (self.wstore.data["workflows"].get(ev["wf"]) or {}).get("nodes", {})
+        nm = lambda nid: nodes.get(nid, {}).get("name", nid)
         ts = time.strftime("%H:%M:%S  ")
         if ev["kind"] == "warn":
             self._g_activity([(ts, "muted"), ("⚠ " + ev["text"], "err")])

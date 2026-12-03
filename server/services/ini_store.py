@@ -70,6 +70,18 @@ class IniStoreMixin:
 
     def _write_ini(self):
         path = self.ini_path or os.path.join(self.app_dir, "models.ini")
+        if self.ini_err and os.path.isfile(path):
+            messagebox.showerror("Save refused", f"{path} could not be read, so saving would overwrite it with an empty "
+                                                 f"document:\n\n{self.ini_err}\n\nFix the file (UTF-8) and reload (Ctrl+R).")
+            return False
+        try:
+            m = os.path.getmtime(path) if os.path.isfile(path) else None
+        except OSError:
+            m = None
+        if m is not None and self.ini_mtime is not None and m != self.ini_mtime and not messagebox.askyesno(
+                "models.ini changed on disk", f"{path} was changed outside LlamaRunner since it was loaded.\n\n"
+                                              "Overwrite those changes with the app's version?"):
+            return False
         try:
             if os.path.isfile(path):
                 shutil.copy2(path, path + ".bak")

@@ -61,3 +61,5 @@ class ShellMixin:
         self.pages[name].grid(row=2, column=0, sticky="nsew")
         if name == "console":
             self.text.focus_set()
+            if hasattr(self, "graph_page") and self.graph_page.winfo_manager():
+                self.after_idle(self._g_draw)  # the graph is not redrawn while hidden

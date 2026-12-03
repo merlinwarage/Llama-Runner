@@ -6,5 +6,6 @@ runner.log
 *.bak
 MEMORY.*
 .idea
+CLAUDE.md
 config/runtime/
 config/workflows.json

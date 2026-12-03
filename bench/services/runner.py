@@ -73,6 +73,10 @@ class RunnerMixin:
                     self.q.put(("log", f"Cannot start llama-bench: {e}\n", "err"))
                     failed = True
                     break
+                if self.stop_flag:  # stop() ran between the check above and Popen and saw the old proc
+                    self._kill(self.proc)
+                    self.proc.wait()
+                    break
                 t = threading.Thread(target=self._drain, args=(self.proc.stderr, err_lines, diag), daemon=True)
                 t.start()
                 for line in self.proc.stdout:
@@ -88,8 +92,8 @@ class RunnerMixin:
                     self.q.put(("log", f"exit code {code}\n" + "".join(err_lines[-15:]), "err"))
                 secs = (datetime.now() - started).total_seconds()
                 try:
-                    safe = re.sub(r"[^a-zA-Z0-9_.-]", "_", name)
-                    path = os.path.join(out_dir, f"{safe}_{label}_{started:%Y%m%d_%H%M%S}.md")
+                    safe = re.sub(r"[^a-zA-Z0-9_.-]", "_", f"{name}_{label}")
+                    path = os.path.join(out_dir, f"{safe}_{started:%Y%m%d_%H%M%S}.md")
                     rep = [f"# llama-bench results: {name} / {label}", "", f"- **Model:** `{model_path}`",
                            f"- **Date:** {started:%Y-%m-%d %H:%M:%S}", f"- **Duration:** {secs:.1f} seconds",
                            f"- **Exit code:** {code}", f"- **Command:** `{subprocess.list2cmdline(cmd)}`", "", "## Results", "",
@@ -113,18 +117,33 @@ class RunnerMixin:
     def stop(self):
         if self.running:
             self.stop_flag = True
-            p = self.proc
-            if p and p.poll() is None:
-                subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], creationflags=NO_WINDOW, capture_output=True)
+            self._kill(self.proc)
             self.write("[stopped]\n", "err")
 
+    @staticmethod
+    def _kill(p):
+        if p and p.poll() is None:
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], creationflags=NO_WINDOW, capture_output=True)
+
     def _pump(self):
+        # coalesce consecutive log lines with the same tag into one Text insert per tick
+        buf, tag = [], None
+
+        def flush():
+            if buf:
+                self.write("".join(buf), tag)
+                buf.clear()
         try:
-            for _ in range(300):
+            for _ in range(2000):
                 item = self.q.get_nowait()
                 if item[0] == "log":
-                    self.write(item[1], item[2])
-                elif item[0] == "state":
+                    if buf and item[2] != tag:
+                        flush()
+                    buf.append(item[1])
+                    tag = item[2]
+                    continue
+                flush()
+                if item[0] == "state":
                     self.set_state(item[1], item[2])
                 elif item[0] == "end":
                     self.running = False
@@ -132,4 +151,7 @@ class RunnerMixin:
         except queue.Empty:
             pass
         finally:
-            self.after(50, self._pump)
+            try:
+                flush()
+            finally:
+                self.after(50, self._pump)

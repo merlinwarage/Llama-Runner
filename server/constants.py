@@ -13,7 +13,7 @@ SETTINGS_FILE = "config/settings.ini"
 
 GLOBAL = "*"
 
-APP_ONLY = {"load-on-startup", "stop-timeout", "mcp", "server-exe"}  # keys never passed to llama-server
+APP_ONLY = {"stop-timeout", "mcp", "server-exe"}  # keys never passed to llama-server
 
 EXE_KEY = "server-exe"  # per-model llama-server executable; empty = the Settings path
 

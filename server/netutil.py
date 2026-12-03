@@ -8,8 +8,11 @@ from server.constants import IS_WIN
 
 
 def port_busy(port, host=""):
+    h = browse_host(host)
+    if h.lower() == "localhost":
+        h = "127.0.0.1"  # skip the ::1 attempt: each refused connect can cost the full timeout on Windows
     try:
-        with socket.create_connection((browse_host(host), int(port)), timeout=0.3):
+        with socket.create_connection((h, int(port)), timeout=0.3):
             return True
     except Exception:
         return False

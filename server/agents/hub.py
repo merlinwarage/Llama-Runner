@@ -6,6 +6,7 @@ other agents are driven from here with plain OpenAI-style tool calling on /v1/ch
 """
 import itertools
 import json
+import math
 import re
 import secrets
 import socket
@@ -22,6 +23,7 @@ from server.agents.store import link_opts, slug
 MAX_DEPTH = 4          # main -> a -> b -> c -> d; deeper agents get no tools
 MAX_STEPS = 10         # tool-call rounds per agent before it is cut off
 CALL_TIMEOUT = 1800    # seconds for one completion request
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # agents' servers are local: no proxy
 THINK_RE = re.compile(r"<think>.*?</think>\s*", re.S)
 
 
@@ -37,11 +39,16 @@ class _Server(ThreadingHTTPServer):
         super().server_bind()
 
 
+MAX_WAIT = 3600        # cap for a client-supplied wait (Event.wait rejects nan/inf/huge values)
+MAX_BODY = 32 << 20    # largest accepted request body
+
+
 def _num(v):
     try:
-        return float(v)
+        v = float(v)
     except (TypeError, ValueError):
         return None
+    return min(v, MAX_WAIT) if math.isfinite(v) else None
 
 
 NEGATION_RE = re.compile(r"\b(not|no|never|none|cannot|can't|isn't|aren't|wasn't|won't|don't|doesn't|without|unless|but|"
@@ -125,11 +132,13 @@ class AgentHub:
     def entry_call(self, wf_name, node, name, args, wait=None):
         """Tool call from an outside MCP client. Waits up to `wait` seconds (default: the Settings value), then answers
         'still working' with a job id; check_agent_job picks the result up later. Returns (text, is_error)."""
-        wait = self.tool_wait if not wait or wait <= 0 else wait
+        wait = self.tool_wait if not wait or wait <= 0 else min(wait, MAX_WAIT)
+        if not isinstance(args, dict):
+            args = {}
         if name == CHECK_TOOL:
             try:
-                return self._await_job(int((args or {}).get("job_id")), wait)
-            except (TypeError, ValueError):
+                return self._await_job(int(args.get("job_id")), wait)
+            except (TypeError, ValueError, OverflowError):
                 return "check_agent_job needs a numeric job_id.", True
         jid = next(self._job_ids)
         job = {"done": threading.Event(), "result": None, "started": time.time(), "tool": name}
@@ -172,6 +181,8 @@ class AgentHub:
         hub = self
 
         class H(BaseHTTPRequestHandler):
+            timeout = 60  # socket read timeout: a client that connects and sends nothing must not hold a thread forever
+
             def log_message(self, *a):
                 pass
 
@@ -236,12 +247,22 @@ class AgentHub:
                 if not self._auth():
                     return
                 try:
-                    body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    n = -1
+                if n < 0 or n > MAX_BODY:
+                    self._send(400 if n < 0 else 413, {"error": "bad Content-Length"})
+                    return
+                try:
+                    body = json.loads(self.rfile.read(n) or b"{}")
                 except Exception:
                     self._send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}})
                     return
                 path = urlparse(self.path).path
                 if path == "/call":
+                    if not isinstance(body, dict):
+                        self._send(400, {"error": "JSON object expected"})
+                        return
                     text, err = hub.entry_call(body.get("wf"), body.get("node"), body.get("name"), body.get("arguments") or {},
                                                _num(body.get("wait")))
                     self._send(200, {"text": text, "isError": err})
@@ -269,12 +290,13 @@ class AgentHub:
             self._srv = _Server((self.host, 0), H)
             self.fallback = True
         self.port = self._srv.server_address[1]
-        threading.Thread(target=self._srv.serve_forever, daemon=True).start()
+        threading.Thread(target=self._srv.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True).start()
         return self.port
 
     def stop(self):
         if self._srv:
             self._srv.shutdown()
+            self._srv.server_close()  # release the port now, not when in-flight handler threads finish
             self._srv = None
 
     # ---- delegation ----
@@ -345,9 +367,14 @@ class AgentHub:
             say(f"{reviewer} requested changes: {node['name']} revises (round {r + 1}/{rounds} next)")
             messages.append({"role": "user", "content": f"'{reviewer}' reviewed your result and found problems:\n\n{verdict}\n\n"
                                                         "Fix them and reply with your complete, revised result."})
-            result, e = self._loop(wf_name, wf, nid, ep, messages, tools, depth)
+            try:
+                revised, e = self._loop(wf_name, wf, nid, ep, messages, tools, depth)
+            except Exception as ex:  # e.g. context full after several rounds: keep the last good version
+                say(f"{node['name']}'s revision failed: {ex}")
+                return f"{result}\n\n(Revision after review by '{reviewer}' failed: {ex})"
             if e:
                 return result
+            result = revised
         return result
 
     @staticmethod
@@ -412,7 +439,7 @@ class AgentHub:
         req = urllib.request.Request(f"http://{host}:{port}/v1/chat/completions", data=json.dumps(body).encode("utf-8"),
                                      headers={"Content-Type": "application/json"}, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=CALL_TIMEOUT) as r:
+            with _LOCAL.open(req, timeout=CALL_TIMEOUT) as r:
                 data = json.loads(r.read())
         except urllib.error.HTTPError as e:
             raise RuntimeError(f"HTTP {e.code}: {e.read()[:500].decode('utf-8', 'replace')}") from None

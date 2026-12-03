@@ -19,6 +19,9 @@ DEFAULT_STOP_TIMEOUT = 10.0   # s; per model / [*] key 'stop-timeout'
 SHUTDOWN_WAIT = 15.0          # s at most that closing the app waits for clean exits
 from server.netutil import open_url, port_busy
 
+# local calls must not go through HTTP_PROXY / the Windows system proxy (127.0.0.1 is usually not bypassed)
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
 
 class ProcessMixin:
     """llama-server process lifecycle, log reader, health probe."""
@@ -88,6 +91,11 @@ class ProcessMixin:
         # models-max = 1: one model at a time; stop whatever else is running, then start this one when it has exited
         others = [o for o, rr in self.runners.items() if o != name and rr.alive()]
         if others:
+            prev = self.runners.get(self.pending_start) if self.pending_start != name else None
+            if prev and prev.state == "waiting" and not prev.alive():  # superseded queued start
+                prev.state = "idle"
+                self._log(prev.name, "[start cancelled: another model was started]\n", "info")
+                self._refresh_item(prev.name)
             self.pending_start = name
             r.state = "waiting"
             self._log(name, f"[stopping {', '.join('[' + o + ']' for o in others)} first...]\n", "info")
@@ -143,7 +151,7 @@ class ProcessMixin:
         allow_ctrl_c_in_children()
         try:
             r.proc = subprocess.Popen(cmd, cwd=os.path.dirname(exe) or None, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                      stdin=subprocess.DEVNULL, creationflags=SPAWN_FLAGS, bufsize=0)
+                                      stdin=subprocess.DEVNULL, creationflags=SPAWN_FLAGS)
         except Exception as e:
             r.proc = None
             self._fail(name, f"Cannot start llama-server: {e}")
@@ -167,11 +175,19 @@ class ProcessMixin:
     def _kill(proc):
         try:
             if IS_WIN:
-                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], creationflags=NO_WINDOW, capture_output=True)
+                subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], creationflags=NO_WINDOW,
+                               capture_output=True, timeout=10)
             else:
                 proc.terminate()
         except Exception:
             pass
+        try:
+            proc.wait(3)
+        except Exception:
+            try:  # taskkill failed (access denied, timeout): kill the process itself at least
+                proc.kill()
+            except Exception:
+                pass
 
     def stop(self, name=None):
         name = name or self.selected
@@ -179,7 +195,8 @@ class ProcessMixin:
         if not r:
             return
         if r.state == "waiting" and not r.alive():
-            self.pending_start = None
+            if self.pending_start == name:
+                self.pending_start = None
             r.state = "idle"
             self._log(name, "[start cancelled]\n", "info")
             self._refresh_item(name)
@@ -224,9 +241,10 @@ class ProcessMixin:
                                     daemon=True) for p, t in procs]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join(15)
+        # one overall deadline (the window is frozen meanwhile): Ctrl+C helpers + clean exits share SHUTDOWN_WAIT
         deadline = time.time() + min(SHUTDOWN_WAIT, max((t for _p, t in procs), default=0))
+        for t in threads:
+            t.join(max(0.5, deadline - time.time()))
         for p, _t in procs:
             if p in sent:
                 try:
@@ -314,7 +332,7 @@ class ProcessMixin:
     def _probe(self, r, proc, host, port):
         ok = False
         try:
-            with urllib.request.urlopen(f"http://{browse_host(host)}:{port}/health", timeout=1.5) as resp:
+            with _LOCAL.open(f"http://{browse_host(host)}:{port}/health", timeout=1.5) as resp:
                 ok = resp.status == 200
         except Exception:
             pass

@@ -89,7 +89,9 @@ class SettingsMixin:
         old_ini = self.cfg["paths"]["models_ini"]
         self.cfg = cfg
         try:
-            save_settings(self.settings_path, cfg)
+            # only bench-owned sections: [state] is shared with the server panel and written
+            # key-by-key, so re-writing this stale startup copy would clobber its updates
+            save_settings(self.settings_path, {s: cfg[s] for s in ("paths", "bench", "sweeps") if s in cfg})
             self.save_lbl.config(text=f"Saved {datetime.now():%H:%M:%S} \u00B7 {self.settings_path}", fg=self.T["ok"])
         except OSError as e:
             messagebox.showerror("Save failed", str(e))

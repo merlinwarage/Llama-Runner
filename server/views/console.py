@@ -78,9 +78,10 @@ class ConsoleMixin:
         if mode == "graph":
             self.log_card.grid_remove()
             self.log_bar.grid_remove()
-            if not self.graph_page.winfo_ismapped():
+            if not self.graph_page.winfo_manager():  # not gridded yet (ismapped stays 0 while the tab is hidden)
                 self.graph_page.grid()
-                self._g_draw()
+                if self.tab == "console":
+                    self._g_draw()
         else:
             self.graph_page.grid_remove()
             self.log_card.grid()

@@ -20,7 +20,8 @@ class SidebarMixin:
         sbox.pack(fill="x", padx=14, pady=(12, 8))
         tk.Label(sbox, text="\u2315", bg=T["panel"], fg=T["muted"], font=F["ui"]).pack(side="left", padx=(8, 0))
         self.flt = tk.StringVar()
-        self.flt.trace_add("write", lambda *a: self.render_list())
+        self._render_job = None
+        self.flt.trace_add("write", lambda *a: self._render_soon())
         self.flt_entry = tk.Entry(sbox, textvariable=self.flt, bg=T["panel"], fg=T["text"], insertbackground=T["text"],
                                   relief="flat", font=F["ui"])
         self.flt_entry.pack(side="left", fill="x", expand=True, padx=6, pady=6)
@@ -87,7 +88,15 @@ class SidebarMixin:
         self.flt_entry.focus_set()
         self.flt_entry.select_range(0, "end")
 
+    def _render_soon(self):
+        """Filter typing: rebuild the list once typing pauses, not on every keystroke."""
+        if self._render_job:
+            self.after_cancel(self._render_job)
+        self._render_job = self.after(120, self.render_list)
+
     def _move(self, d):
+        if self._render_job:
+            self.render_list()  # Up/Down/Return right after typing: act on the filtered list
         if not self.visible:
             return "break"
         i = self.visible.index(self.selected) if self.selected in self.visible else -1
@@ -110,6 +119,9 @@ class SidebarMixin:
             self.list_canvas.yview_moveto(y1 - (bot - top))
 
     def render_list(self):
+        if getattr(self, "_render_job", None):
+            self.after_cancel(self._render_job)
+        self._render_job = None
         for w in self.list_frame.winfo_children():
             w.destroy()
         self.items = {}
@@ -168,6 +180,8 @@ class SidebarMixin:
 
     def _popup(self, name, event):
         self.select(name)
+        if self.selected != name:  # 'Cancel' on the unsaved-changes prompt: the actions would hit the old model
+            return
         m = self.menu
         m.delete(0, "end")
         if name != GLOBAL:
@@ -231,5 +245,5 @@ class SidebarMixin:
             return False
         if r:
             return self.save()
-        self.dirty = False
+        self._load_form()  # discard: drop the edits from the form too, not only the dirty flag
         return True

@@ -3,6 +3,7 @@ import copy
 import json
 import os
 import re
+import shutil
 import threading
 
 WORKFLOWS_FILE = "config/workflows.json"
@@ -36,7 +37,9 @@ def link_opts(wf, a, b):
          'pipe'   - a's final result is always passed to b; b's output replaces it
          'review' - b always checks a's result; unless b answers with the approve word, a revises (max rounds)
     """
-    o = dict((wf.get("links") or {}).get(link_key(a, b)) or {})
+    links = wf.get("links")
+    o = links.get(link_key(a, b)) if isinstance(links, dict) else None
+    o = dict(o) if isinstance(o, dict) else {}
     mode = o.get("mode") if o.get("mode") in MODES else "tool"
     try:
         rounds = max(1, min(MAX_ROUNDS, int(o.get("rounds", DEFAULT_ROUNDS))))
@@ -72,6 +75,12 @@ class WorkflowStore:
                         self.unfixed = set(wfs)
         except Exception as e:  # keep defaults, show the error in the graph view
             self.error = f"{path}: {e}"
+            if path == self.path:  # the next save replaces the file: keep the broken one for manual recovery
+                try:
+                    shutil.copy2(path, path + ".bad")
+                    self.error += f" (copy kept as {os.path.basename(path)}.bad)"
+                except OSError:
+                    pass
 
     @property
     def example_path(self):
@@ -112,19 +121,31 @@ class WorkflowStore:
     @staticmethod
     def _clean(wf):
         out = _empty()
-        for nid, n in (wf.get("nodes") or {}).items():
+        def coord(v):
+            try:
+                return int(float(v))
+            except (TypeError, ValueError, OverflowError):
+                return 60
+        nodes = wf.get("nodes")
+        for nid, n in (nodes.items() if isinstance(nodes, dict) else ()):
             if isinstance(n, dict) and n.get("model"):
                 out["nodes"][nid] = {"id": nid, "name": str(n.get("name") or nid), "model": str(n["model"]),
                                      "description": str(n.get("description") or ""),
                                      "system_prompt": str(n.get("system_prompt") or ""),
                                      "dedicated": bool(n.get("dedicated")),
-                                     "x": int(n.get("x", 60)), "y": int(n.get("y", 60))}
-        out["edges"] = [[a, b] for a, b in (wf.get("edges") or []) if a in out["nodes"] and b in out["nodes"] and a != b]
+                                     "x": coord(n.get("x", 60)), "y": coord(n.get("y", 60))}
+        edges = wf.get("edges")
+        out["edges"] = [[e[0], e[1]] for e in (edges if isinstance(edges, list) else [])
+                        if isinstance(e, (list, tuple)) and len(e) == 2 and e[0] in out["nodes"] and e[1] in out["nodes"]
+                        and e[0] != e[1]]
+        if not isinstance(wf.get("links"), dict):
+            wf = dict(wf, links={})
         for a, b in out["edges"]:
             o = link_opts(wf, a, b)
             if o["mode"] != "tool":
                 out["links"][link_key(a, b)] = o
-        out["main"] = wf.get("main") if wf.get("main") in out["nodes"] else None
+        main = wf.get("main")
+        out["main"] = main if isinstance(main, str) and main in out["nodes"] else None
         return out
 
     def save(self):
@@ -199,6 +220,17 @@ class WorkflowStore:
     def update_node(self, nid, **kw):
         with self.lock:
             self.wf()["nodes"][nid].update(kw)
+
+    def rename_model(self, old, new):
+        """models.ini section renamed: re-point every node (all workflows). Returns how many changed."""
+        n = 0
+        with self.lock:
+            for wf in self.data["workflows"].values():
+                for node in wf["nodes"].values():
+                    if node["model"] == old:
+                        node["model"] = new
+                        n += 1
+        return n
 
     def delete_node(self, nid):
         wf = self.wf()

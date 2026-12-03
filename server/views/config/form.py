@@ -33,6 +33,7 @@ class ConfigFormMixin:
                 self.fvars["load-mode"].set("mlock" if (ml and nm) else ("mmap+mlock" if ml else "none"))
         for key, var in self.flagvars.items():
             var.set(1 if key in d and (d[key].lower() in TRUE or d[key] == "") else 0)
+        self._adv_false = set()
         for key, (kind, var) in self.advvars.items():
             v = d.get(key)
             if v is None:
@@ -42,6 +43,8 @@ class ConfigFormMixin:
                 on = v == "" or v.lower() in TRUE
                 off = v.lower() in FALSE
                 var.set(("on" if on else ("off" if off else "")) if kind == "b" else ("true" if on else ""))
+                if kind == "f" and off:
+                    self._adv_false.add(key)
             else:
                 var.set(v)
         mv = unquote(d.get("mcp", "")).lower()
@@ -63,6 +66,7 @@ class ConfigFormMixin:
         self.extra.delete("1.0", "end")
         self.extra.insert("1.0", "\n".join(keep))
         self.extra.edit_reset()
+        self._extra_orig = self.extra.get("1.0", "end-1c")
         self.comment.delete("1.0", "end")
         self.comment.insert("1.0", "\n".join(self.doc.comment(name)) if has else "")
         self.comment.edit_reset()
@@ -78,6 +82,11 @@ class ConfigFormMixin:
             if s:
                 out.append(s if s.startswith("#") else "# " + s)
         return out
+
+    def _on_extra(self):
+        """Other parameters: only a real text change marks the form dirty (not Ctrl+S, arrows, Ctrl+C...)."""
+        if not self._loading and self.extra.get("1.0", "end-1c") != getattr(self, "_extra_orig", None):
+            self._on_change()
 
     def _on_comment(self):
         if not self._loading and "\n".join(self._comment_lines()) != self._comment_orig:
@@ -96,7 +105,7 @@ class ConfigFormMixin:
             if kind == "b":
                 v = {"on": "true", "off": "false"}.get(v, "")
             elif kind == "f":
-                v = "true" if v else ""
+                v = "true" if v else ("false" if key in getattr(self, "_adv_false", ()) else "")
             if v:
                 lines.append(f"{key} = {v}")
         for key, var in self.flagvars.items():
@@ -204,6 +213,7 @@ class ConfigFormMixin:
         if not self._write_ini():
             return False
         self._comment_orig = "\n".join(self._comment_lines())
+        self._extra_orig = self.extra.get("1.0", "end-1c")
         self.dirty = False
         self._after_change()
         self._refresh_header()

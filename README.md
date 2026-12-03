@@ -203,7 +203,7 @@ ctx-size = 65536
 - Boolean flags (`jinja`, `mlock`, `no-webui`, `metrics`, …): `true` adds the flag, `false` omits it. Negatable ones (like `mmap = false`) become `--no-mmap`.
 - Value flags such as `flash-attn = on` are passed through as written.
 - **Empty values are ignored**, so `mmproj =` will not produce a dangling `--mmproj`.
-- `mcp`, `load-on-startup` and `stop-timeout` are app-level keys and are never passed to `llama-server`.
+- `mcp`, `server-exe` and `stop-timeout` are app-level keys and are never passed to `llama-server`.
 - `stop-timeout` is the number of seconds to wait for a clean exit after **Stop** before force-killing (default `10`, `0` = kill at once). It is on the Advanced page under *Server, API & security*.
 
 ## MCP

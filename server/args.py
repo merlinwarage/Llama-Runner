@@ -26,15 +26,16 @@ def build_args(merged, base, extra=""):
             continue
         v = unquote(raw_val)
         lv = v.lower()
-        if v == "" and k not in BOOL_FLAGS:
+        switch = k in BOOL_FLAGS or k in NEGATABLE  # every NEGATABLE key is a plain on/off switch
+        if v == "" and not switch:
             continue  # empty value (e.g. "mmproj =") means "not set"
         if k == "model":
             args += ["-m", join_base(v, base)]
             continue
         flag = ("-" if (len(k) <= 2 or k in SHORT_FLAGS) else "--") + k
         generic_bool = lv in ("true", "false", "yes", "no", "enabled", "disabled")
-        if k in BOOL_FLAGS or generic_bool:
-            if k in BOOL_FLAGS:
+        if switch or generic_bool:
+            if switch:
                 on, off = (v == "" or lv in TRUE), lv in FALSE
             else:
                 on, off = lv in ("true", "yes", "enabled"), lv in ("false", "no", "disabled")
