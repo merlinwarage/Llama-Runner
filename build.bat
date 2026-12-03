@@ -3,7 +3,7 @@ cd /d "%~dp0"
 taskkill /F /IM LlamaRunner.exe >nul 2>&1
 rmdir /s /q build dist 2>nul
 py -m pip install --upgrade pyinstaller
-py -m PyInstaller --clean --onefile --noconsole --hidden-import bench_panel --hidden-import server_panel --name LlamaRunner launcher.py
+py -m PyInstaller --clean --onefile --noconsole --hidden-import bench_panel --hidden-import server_panel --icon assets\app.ico --add-data "assets\app.ico;assets" --name LlamaRunner launcher.py
 mkdir dist\config
 mkdir dist\llama-server
 if errorlevel 1 goto :fail

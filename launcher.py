@@ -42,6 +42,21 @@ def dark_titlebar(win):
         pass
 
 
+def set_app_icon(win):
+    # bundled via --add-data in build.bat (onefile extracts to sys._MEIPASS); from source: assets/
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    ico = os.path.join(base, "assets", "app.ico")
+    try:
+        if sys.platform == "win32" and not getattr(sys, "frozen", False):
+            # own taskbar group when run via py.exe, so the taskbar shows this icon, not Python's
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("LlamaRunner.App")
+        if os.path.isfile(ico):
+            win.iconbitmap(default=ico)  # default= also applies to every later Toplevel/dialog
+    except Exception:
+        pass
+
+
 def pick_font(root, wanted, fallback):
     return wanted if wanted in tkfont.families(root) else fallback
 
@@ -65,6 +80,7 @@ class App(tk.Tk):
         self.geometry(f"{w}x{h}+{x}+{y}")
         self.minsize(900, 600)
         self.configure(bg=T["bg"])
+        set_app_icon(self)
         global UI, MONO
         UI = pick_font(self, "Segoe UI", "TkDefaultFont")
         MONO = pick_font(self, "Cascadia Code", pick_font(self, "Consolas", "Courier New"))
