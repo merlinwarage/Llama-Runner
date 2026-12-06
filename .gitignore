@@ -9,3 +9,4 @@ MEMORY.*
 CLAUDE.md
 config/runtime/
 config/workflows.json
+release.bat

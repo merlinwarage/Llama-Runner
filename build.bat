@@ -2,7 +2,8 @@
 cd /d "%~dp0"
 taskkill /F /IM LlamaRunner.exe >nul 2>&1
 rmdir /s /q build dist 2>nul
-py -m pip install --upgrade pyinstaller
+py -m pip install pyinstaller
+py -m PyInstaller --version >nul 2>&1 || (echo PyInstaller missing - see build.bat comments & goto :fail)
 py make_version_info.py build\version_info.txt
 if errorlevel 1 goto :fail
 rem --noupx: UPX-packed exes are a common antivirus false-positive trigger
