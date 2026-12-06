@@ -2,12 +2,10 @@
 cd /d "%~dp0"
 taskkill /F /IM LlamaRunner.exe >nul 2>&1
 rmdir /s /q build dist 2>nul
-py -m pip install pyinstaller
-py -m PyInstaller --version >nul 2>&1 || (echo PyInstaller missing - see build.bat comments & goto :fail)
-py make_version_info.py build\version_info.txt
-if errorlevel 1 goto :fail
-rem --noupx: UPX-packed exes are a common antivirus false-positive trigger
-py -m PyInstaller --clean --onefile --noconsole --noupx --version-file build\version_info.txt --hidden-import bench_panel --hidden-import server_panel --icon assets\app.ico --add-data "assets\app.ico;assets" --name LlamaRunner launcher.py
+rem Own bundler (packer\): C stub + embedded Python in dist\runtime\, no PyInstaller, no pip packages.
+rem Needs Visual Studio Build Tools ("Desktop development with C++"); see packer\pack.py.
+rem Drop --onedir for one self-extracting exe (flagged far more often by antivirus ML heuristics).
+py packer\pack.py --onedir --out dist\LlamaRunner.exe
 if errorlevel 1 goto :fail
 mkdir dist\config
 mkdir dist\llama-server

@@ -43,7 +43,7 @@ def dark_titlebar(win):
 
 
 def set_app_icon(win):
-    # bundled via --add-data in build.bat (onefile extracts to sys._MEIPASS); from source: assets/
+    # frozen: packer/boot.py sets sys._MEIPASS to the unpacked runtime dir (holds assets/app.ico); from source: assets/
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     ico = os.path.join(base, "assets", "app.ico")
     try:

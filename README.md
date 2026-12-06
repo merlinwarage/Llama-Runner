@@ -89,9 +89,9 @@ The downloaded `llama-server.exe`, `llama.dll`, and CUDA runtime binaries end up
 
 ## ⚠️ Antivirus warning
 
-The released `LlamaRunner.exe` is built with [PyInstaller](https://pyinstaller.org) in single-file mode and is **not code-signed**. Code-signing certificates cost money, and this is a free hobby project.
+The released `LlamaRunner.exe` is built with the project's own small bundler (`packer/`: a C stub plus an embedded Python runtime) and is **not code-signed**. Code-signing certificates cost money, and this is a free hobby project.
 
-Because of that, **Windows Defender, SmartScreen or other antivirus tools may flag the exe as suspicious or even as a trojan. This is a known false positive.** Unsigned PyInstaller one-file executables are flagged often. PyInstaller's bootloader is the one piece all PyInstaller apps share, and some malware uses it too, so scanners get suspicious. The exe also unpacks itself to a temporary folder at startup, which looks like malware behaviour to some scanners.
+Because of that, **Windows Defender, SmartScreen or other antivirus tools may flag the exe as suspicious. This is a false positive.** Unsigned Python apps are flagged often, mostly by machine-learning detections (names ending in `!ml` or similar). That is why the release is a folder build: a small `LlamaRunner.exe` next to a `runtime\` folder with the Python runtime from python.org. The runtime is not packed into the exe and unpacked at start-up, because that pattern looks like a malware dropper to these scanners. Keep `runtime\` next to the exe.
 
 **The app is plain Python and the full source is in this repository.** If you don't trust the binary or your antivirus blocks it:
 
@@ -99,12 +99,7 @@ Because of that, **Windows Defender, SmartScreen or other antivirus tools may fl
 2. **Run it straight from source** with `run-dev.bat`, no exe needed, or
 3. Check the file on [VirusTotal](https://www.virustotal.com) and decide for yourself.
 
-If you build it yourself and your antivirus still complains, these usually help:
-
-- Build as a folder instead of a single file: remove `--onefile` from `build.bat` (the result is `dist\LlamaRunner\LlamaRunner.exe` plus support files). It is flagged much less often.
-- Use the latest PyInstaller: `pip install --upgrade pyinstaller`.
-- Build PyInstaller's bootloader yourself (needs a C compiler, such as Visual Studio Build Tools). See the [PyInstaller docs](https://pyinstaller.org/en/stable/bootloader-building.html).
-- Add an exclusion for the app folder in your antivirus, or report the file as a false positive to the vendor.
+If you build it yourself and your antivirus still complains, add an exclusion for the app folder, or report the file as a false positive to the vendor (Microsoft: [submit a file](https://www.microsoft.com/wdsi/filesubmission)).
 
 ## Building from source
 
@@ -114,10 +109,10 @@ If you build it yourself and your antivirus still complains, these usually help:
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **OS**               | Windows 10 / 11, 64-bit (the app uses `taskkill` and Windows-specific APIs; builds on other OSes are not supported).                                                                                                                        |
 | **Python**           | 3.10 or newer, 64-bit, from [python.org](https://www.python.org/downloads/windows/), installed with the **py launcher**, **pip**, and **tcl/tk and IDLE** options enabled (Tkinter ships with these; the Microsoft Store build also works). |
-| **PyInstaller**      | Installed automatically by `build.bat` (`pip install --upgrade pyinstaller`). Listed in `requirements-build.txt`.                                                                                                                           |
-| **Internet**         | Needed once to download PyInstaller with pip.                                                                                                                                                                                               |
-| **Runtime packages** | **None.** The app only uses the Python standard library (`tkinter`, `configparser`, `subprocess`, `threading`, `urllib`, …).                                                                                                                |
-| **Optional**         | A C compiler (Visual Studio Build Tools) only if you want to rebuild PyInstaller's bootloader.                                                                                                                                              |
+| **C compiler**       | Visual Studio 2019/2022 or Build Tools with the **Desktop development with C++** workload. `build.bat` finds it automatically (via `vswhere`); no Developer prompt needed. |
+| **Runtime packages** | **None.** The app only uses the Python standard library (`tkinter`, `configparser`, `subprocess`, `threading`, `urllib`, …). The build needs no pip packages either. |
+
+The bundler embeds the Python you build with, so that install needs its `include\` and `libs\` folders (a python.org install has them).
 
 Check your setup:
 
@@ -134,24 +129,17 @@ cd <repo>
 build.bat
 ```
 
-`build.bat` cleans old output, installs PyInstaller, and runs:
+`build.bat` cleans old output and runs `py packer\pack.py --onedir --out dist\LlamaRunner.exe`, which:
 
-```bat
-py -m PyInstaller --clean --onefile --noconsole ^
-   --hidden-import bench_panel --hidden-import server_panel ^
-   --name LlamaRunner launcher.py
-```
+1. finds the stdlib modules the app reaches (`modulefinder`, whole packages) and compiles them with the app into `lib.zip`,
+2. adds `python3X.dll`, the extension modules in use plus the DLLs they import, and the Tcl/Tk library,
+3. writes it all to `dist\runtime\` and compiles the launcher `packer\stub.c` with MSVC, together with the icon, version info and manifest. The launcher loads Python from `runtime\`.
 
-The result is `dist\LlamaRunner.exe`. `models.ini`, `settings.ini` and `mcp.json` are copied next to it if they exist in the project folder.
+The result is `dist\LlamaRunner.exe` (about 250 KB) plus `dist\runtime\` (about 30 MB). `config\` and `llama-server\` are copied next to it.
 
-Prefer a clean, isolated build? Use a virtual environment:
+Without `--onedir`, the packer makes one self-extracting exe instead (about 10 MB, LZMS-compressed, unpacked once to `%LOCALAPPDATA%\LlamaRunner\runtime\<build id>\`). Antivirus ML heuristics flag that variant much more often. Local state (`config\runtime\`, `config\workflows.json`) is not copied.
 
-```bat
-py -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements-build.txt
-build.bat
-```
+If the app ever imports a stdlib module only by name (`importlib.import_module("x")`), add it to `FORCE` in `packer\pack.py`.
 
 ### Run without building
 
@@ -336,7 +324,7 @@ server/server_panel.py  llama-server runner: models.ini editor, process control,
 server/agents/          Agent workflows: graph store, local hub, stdio MCP bridge
 server/views/graph.py   Agent graph editor (Console tab when models-max != 1)
 bench/bench_panel.py    llama-bench menu (sweeps + Markdown reports)
-build.bat               PyInstaller one-file build
+build.bat               One-file build (packer/: C stub + embedded Python)
 run-dev.bat             Run from source
 update-llama-server.ps1 Auto-downloads latest llama.cpp Windows CUDA release
 config/models.ini       Example model presets
@@ -357,7 +345,7 @@ config/workflows.example.json  Example agent workflows (Coding team, Daily assis
 
 | Problem                                                 | Fix                                                                                                                                     |
 | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| Antivirus blocks or deletes `LlamaRunner.exe`           | Known false positive for unsigned PyInstaller apps, see [Antivirus warning](#️-antivirus-warning). Build it yourself or run from source. |
+| Antivirus blocks or deletes `LlamaRunner.exe`           | Known false positive for unsigned single-file apps, see [Antivirus warning](#️-antivirus-warning). Build it yourself or run from source. |
 | `llama-server not found`                                | Set the path in **Settings** and press **Apply & save**.                                                                                |
 | `error while handling argument "--xyz": expected value` | A key has a bare flag where a value is needed. Check the **Command** preview in the Config tab.                                         |
 | WebUI does not open                                     | Enable **Open the WebUI…** in Settings. The console logs `[ready - opening …]` when it fires. Use **F6** to open it manually.           |
@@ -369,7 +357,7 @@ config/workflows.example.json  Example agent workflows (Coding team, Daily assis
 
 ## Contributing
 
-Fork it, enjoy it. No build step beyond PyInstaller, so it is easy to hack on.
+Fork it, enjoy it. The build needs only Python and the MSVC compiler, so it is easy to hack on.
 
 ## License
 
