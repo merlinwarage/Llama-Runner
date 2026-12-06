@@ -87,39 +87,29 @@ The app bundles a PowerShell script (`update-llama-server.ps1`) that fetches the
 
 The downloaded `llama-server.exe`, `llama.dll`, and CUDA runtime binaries end up in the llama-server folder beside of the exe, so the app finds them automatically.
 
-## ⚠️ Antivirus warning
-
-The released `LlamaRunner.exe` is built with the project's own small bundler (`packer/`: a C stub plus an embedded Python runtime) and is **not code-signed**. Code-signing certificates cost money, and this is a free hobby project.
-
-Because of that, **Windows Defender, SmartScreen or other antivirus tools may flag the exe as suspicious. This is a false positive.** Unsigned Python apps are flagged often, mostly by machine-learning detections (names ending in `!ml` or similar). That is why the release is a folder build: a small `LlamaRunner.exe` next to a `runtime\` folder with the Python runtime from python.org. The runtime is not packed into the exe and unpacked at start-up, because that pattern looks like a malware dropper to these scanners. Keep `runtime\` next to the exe.
-
-**The app is plain Python and the full source is in this repository.** If you don't trust the binary or your antivirus blocks it:
-
-1. **Build it yourself** (it takes about a minute, see below), or
-2. **Run it straight from source** with `run-dev.bat`, no exe needed, or
-3. Check the file on [VirusTotal](https://www.virustotal.com) and decide for yourself.
-
-If you build it yourself and your antivirus still complains, add an exclusion for the app folder, or report the file as a false positive to the vendor (Microsoft: [submit a file](https://www.microsoft.com/wdsi/filesubmission)).
-
 ## Building from source
 
 ### Requirements
 
-| Requirement          | Details                                                                                                                                                                                                                                     |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **OS**               | Windows 10 / 11, 64-bit (the app uses `taskkill` and Windows-specific APIs; builds on other OSes are not supported).                                                                                                                        |
-| **Python**           | 3.10 or newer, 64-bit, from [python.org](https://www.python.org/downloads/windows/), installed with the **py launcher**, **pip**, and **tcl/tk and IDLE** options enabled (Tkinter ships with these; the Microsoft Store build also works). |
-| **C compiler**       | Visual Studio 2019/2022 or Build Tools with the **Desktop development with C++** workload. `build.bat` finds it automatically (via `vswhere`); no Developer prompt needed. |
-| **Runtime packages** | **None.** The app only uses the Python standard library (`tkinter`, `configparser`, `subprocess`, `threading`, `urllib`, …). The build needs no pip packages either. |
+| Requirement          | Details                                                                                                                                                                                                                                                                                       |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **OS**               | Windows 10 / 11, 64-bit (the app uses `taskkill` and Windows-specific APIs; builds on other OSes are not supported).                                                                                                                                                                          |
+| **Python**           | 3.10 or newer, 64-bit, from [python.org](https://www.python.org/downloads/windows/), installed with the **py launcher** and **tcl/tk and IDLE** options enabled (Tkinter ships with these). The Microsoft Store build can run from source, but building the exe needs the python.org install. |
+| **C compiler**       | Visual Studio 2019/2022 or Build Tools with the **Desktop development with C++** workload. `build.bat` finds it automatically (via `vswhere`); no Developer prompt needed.                                                                                                                    |
+| **Runtime packages** | **None.** The app only uses the Python standard library (`tkinter`, `configparser`, `subprocess`, `threading`, `urllib`, …). The build needs no pip packages either.                                                                                                                          |
 
 The bundler embeds the Python you build with, so that install needs its `include\` and `libs\` folders (a python.org install has them).
 
-Check your setup:
+Check your setup (in `cmd`). There is no PyInstaller or other pip package to install:
 
 ```bat
 py --version
 py -c "import tkinter; print('tk', tkinter.TkVersion)"
+py -c "import sys, os; print('headers+libs', os.path.isfile(sys.base_prefix + '/include/Python.h') and os.path.isdir(sys.base_prefix + '/libs'))"
+"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property displayName
 ```
+
+The last two lines should print `headers+libs True` and the name of your Visual Studio / Build Tools install. If the last line prints nothing, the C++ workload is missing.
 
 ### Build
 
@@ -192,7 +182,7 @@ ctx-size = 65536
 - Value flags such as `flash-attn = on` are passed through as written.
 - **Empty values are ignored**, so `mmproj =` will not produce a dangling `--mmproj`.
 - `mcp`, `server-exe` and `stop-timeout` are app-level keys and are never passed to `llama-server`.
-- `stop-timeout` is the number of seconds to wait for a clean exit after **Stop** before force-killing (default `10`, `0` = kill at once). It is on the Advanced page under *Server, API & security*.
+- `stop-timeout` is the number of seconds to wait for a clean exit after **Stop** before force-killing (default `10`, `0` = kill at once). It is on the Advanced page under _Server, API & security_.
 
 ## MCP
 
