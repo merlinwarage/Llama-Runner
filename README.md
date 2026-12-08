@@ -52,8 +52,6 @@ It is a single small Tkinter app with no third-party runtime dependencies.
 
 Grab the latest `LlamaRunner-*-win64.zip` from the [**Releases**](../../releases) page, unzip it, and run `LlamaRunner.exe`.
 
-> ⚠️ **Read the antivirus note below first.**
-
 ### Option B: run from source
 
 ```bat
