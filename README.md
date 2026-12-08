@@ -112,8 +112,8 @@ The last two lines should print `headers+libs True` and the name of your Visual 
 ### Build
 
 ```bat
-git clone https://github.com/<you>/<repo>.git
-cd <repo>
+git clone https://github.com/merlinwarage/Llama-Runner.git
+cd Llama-Runner
 build.bat
 ```
 
