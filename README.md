@@ -135,15 +135,6 @@ If the app ever imports a stdlib module only by name (`importlib.import_module("
 run-dev.bat
 ```
 
-### Publishing a release (maintainers)
-
-Push a version tag and let GitHub Actions build and attach the zip. See `.github/workflows/release.yml`.
-
-```bat
-git tag v1.0.0
-git push origin v1.0.0
-```
-
 ## `models.ini`
 
 One section per model. Keys are `llama-server` flags **without the leading dashes**. `[*]` holds defaults; a model's own keys override them.
@@ -171,16 +162,6 @@ model = C:/models/Qwen3-30B-A3B-Q4_K_M.gguf
 n-cpu-moe = 28
 ctx-size = 65536
 ```
-
-**How keys become arguments**
-
-- `key = value` becomes `--key value`. One- and two-letter keys and common short names (`ngl`, `ctk`, `ctv`, …) get a single dash.
-- `model` becomes `-m`. Relative paths are resolved against the folder containing `models.ini`.
-- Boolean flags (`jinja`, `mlock`, `no-webui`, `metrics`, …): `true` adds the flag, `false` omits it. Negatable ones (like `mmap = false`) become `--no-mmap`.
-- Value flags such as `flash-attn = on` are passed through as written.
-- **Empty values are ignored**, so `mmproj =` will not produce a dangling `--mmproj`.
-- `mcp`, `server-exe` and `stop-timeout` are app-level keys and are never passed to `llama-server`.
-- `stop-timeout` is the number of seconds to wait for a clean exit after **Stop** before force-killing (default `10`, `0` = kill at once). It is on the Advanced page under _Server, API & security_.
 
 ## MCP
 
