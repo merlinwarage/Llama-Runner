@@ -46,7 +46,8 @@ class SettingsMixin:
             tk.Label(form, text=hint, bg=T["term"], fg=T["muted"], font=F["small"], anchor="w").grid(row=i, column=3, sticky="w", padx=10)
         checks = (("use_mcp", "Use MCP by default (each model can override this in its Config tab)"),
                   ("open_browser", "Open the WebUI in the browser when a server is ready"),
-                  ("stop_on_exit", "Stop the running server when this app closes"))
+                  ("stop_on_exit", "Stop the running server when this app closes"),
+                  ("check_updates", "Check GitHub for a new Llama-Runner release when the app starts"))
         for j, (key, label) in enumerate(checks):
             var = tk.IntVar(value=1 if self.s[key] == "1" else 0)
             self.svars[key] = var
@@ -78,8 +79,9 @@ class SettingsMixin:
         self.upd_status.pack(side="left", padx=(10, 0))
         self.upd_tip = Tooltip([self.upd_status], T, F["mono_s"], wrap=900)
         self._upd_proc, self._upd_hide_job = None, None
+        self._build_app_update_bar(page, 2)
 
-        tk.Label(page, justify="left", anchor="w", bg=T["bg"], fg=T["muted"], font=F["small"], text=("Shortcuts:")).grid(row=2, column=0, sticky="w", padx=18, pady=(4, 0))
+        tk.Label(page, justify="left", anchor="w", bg=T["bg"], fg=T["muted"], font=F["small"], text=("Shortcuts:")).grid(row=3, column=0, sticky="w", padx=18, pady=(4, 0))
 
         page.columnspacing = 6
 
@@ -97,7 +99,7 @@ class SettingsMixin:
             ("Ctrl+1 / 2 / 3", "tabs"),
         ]
         block = tk.Frame(page, bg=T["bg"])
-        block.grid(row=3, column=0, sticky="nw", padx=18, pady=2)
+        block.grid(row=4, column=0, sticky="nw", padx=18, pady=2)
         for i, (sc, desc) in enumerate(shortcuts):
             tk.Label(block, text=sc, bg=T["bg"], fg=T["text"], font=F["small_b"], anchor="w", justify="left").grid(row=i, column=0, sticky="w", padx=(0, 6))
             tk.Label(block, text=desc, bg=T["bg"], fg=T["muted"], font=F["small"], anchor="w", justify="left").grid(row=i, column=1, sticky="w", padx=(0, 6))
@@ -112,9 +114,10 @@ class SettingsMixin:
 
     def _save_checks(self, *_):
         # checkboxes take effect immediately (no Apply needed)
-        if not self.svars or any(k not in self.svars for k in ("use_mcp", "open_browser", "stop_on_exit")):
+        keys = ("use_mcp", "open_browser", "stop_on_exit", "check_updates")
+        if not self.svars or any(k not in self.svars for k in keys):
             return
-        vals = {k: str(int(self.svars[k].get())) for k in ("use_mcp", "open_browser", "stop_on_exit")}
+        vals = {k: str(int(self.svars[k].get())) for k in keys}
         try:
             write_setting(self.settings_path, "server", vals)
         except OSError as e:

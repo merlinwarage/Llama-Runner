@@ -10,6 +10,12 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--send-ctrl-
     from server.ctrl_c import send_ctrl_c_main as _ctrl_c_main
     sys.exit(_ctrl_c_main(sys.argv[2:]))
 
+if __name__ == "__main__" and len(sys.argv) > 2 and sys.argv[1] == "--after-update":
+    # restarted by the app updater: wait for the old process to exit (files, ports, servers), then start normally
+    from server.services.app_update import wait_pid as _wait_pid
+    _wait_pid(sys.argv[2])
+    del sys.argv[1:3]
+
 import tkinter as tk
 from tkinter import messagebox, ttk
 import tkinter.font as tkfont
@@ -92,6 +98,7 @@ class App(tk.Tk):
         self.after(100, lambda: dark_titlebar(self))
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(300, self._first_run_update)
+        self.srv.app_update_start()
 
     def _first_run_update(self):
         """First run (no llama-server yet): fetch it with the in-app updater, so it is tracked (progress in Settings,
@@ -142,7 +149,8 @@ class App(tk.Tk):
         fonts = dict(ui=self.f_ui, bold=self.f_bold, small=self.f_small, small_b=(UI, 8, "bold"),
                      mono=self.f_mono, mono_s=(MONO, 9), h=(UI, 13, "bold"))
         self.bench = BenchPanel(self, T, HoverButton, fonts, APP_DIR)
-        self.srv = ServerPanel(self, T, HoverButton, fonts, APP_DIR, on_ini_changed=self.sync_bench, on_activate=self.show_servers)
+        self.srv = ServerPanel(self, T, HoverButton, fonts, APP_DIR, on_ini_changed=self.sync_bench, on_activate=self.show_servers,
+                               app_version=VERSION)
         self.srv.grid(row=0, column=1, sticky="nsew")
         self.bench.grid(row=0, column=1, sticky="nsew")
         self.bench.grid_remove()
@@ -157,6 +165,9 @@ class App(tk.Tk):
         hf_btn = HoverButton(head, "⌕ HF", self.srv.open_hf_search, T["panel"], T["hover"], font=(UI, 9, "bold"),
                              padx=10, pady=4)
         self.srv.attach_hf_button(hf_btn)  # packed to the right only while huggingface.co is reachable
+        au_btn = HoverButton(head, "\u2B06", self.srv.app_update_click, T["accent_bg"], "#388bfd", fg="white",
+                             font=(UI, 9, "bold"), padx=8, pady=4)
+        self.srv.attach_app_update_button(au_btn)  # shown only while a newer release is known
 
     def _bind_keys(self):
         def srv(fn):
@@ -227,9 +238,29 @@ class App(tk.Tk):
             pass
 
     def on_close(self):
+        if self._prepare_close():
+            self.destroy()
+
+    def restart_app(self):
+        """After an app update: close as usual (same questions), then start the new exe, which waits for this pid."""
+        if not getattr(sys, "frozen", False) or not self._prepare_close():
+            return
+        try:
+            flags = 0x00000008 | 0x00000200 if os.name == "nt" else 0  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+            subprocess.Popen([sys.executable, "--after-update", str(os.getpid())], cwd=APP_DIR, close_fds=True,
+                             creationflags=flags)
+        except OSError as e:
+            messagebox.showerror("Restart failed", f"{e}\n\nStart Llama-Runner again by hand.")
+        self.destroy()
+
+    def _prepare_close(self):
+        """Ask everything, then stop servers/bench. False = the user cancelled, nothing was stopped."""
+        if self.srv.app_updating():
+            messagebox.showinfo("App update running", "Llama-Runner is being updated. Wait until it has finished.")
+            return False
         if self.srv.updating() and not messagebox.askyesno(
                 "Update running", "llama-server is being updated.\nQuitting now can leave a half-installed build. Quit anyway?"):
-            return
+            return False
         try:  # agent inspector edits are saved on a 500 ms timer / on focus-out: flush them now
             self.srv._g_apply_name()
             self.srv._g_flush_save()
@@ -237,14 +268,14 @@ class App(tk.Tk):
             pass
         # ask everything first: once servers are stopped, answering No would leave the app open with them dead
         if self.srv.dirty and not messagebox.askyesno("Unsaved changes", "Exit and discard unsaved config changes?"):
-            return
+            return False
         n = self.srv.running_count()
         if n and self.srv.s.get("stop_on_exit", "1") == "1":
             if not messagebox.askyesno("Server running", "A llama-server process is still running.\nStop it and exit?"):
-                return
+                return False
             self.srv.shutdown()
         self.bench.stop()
-        self.destroy()
+        return True
 
 
 if __name__ == "__main__":

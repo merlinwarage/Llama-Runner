@@ -13,6 +13,7 @@ from server.views.console import ConsoleMixin
 from server.views.graph import GraphMixin
 from server.views.sidebar import SidebarMixin
 from server.views.settings import SettingsMixin
+from server.views.app_update import AppUpdateMixin
 from server.views.config.general import ConfigGeneralMixin
 from server.views.config.advanced import ConfigAdvancedMixin
 from server.views.config.form import ConfigFormMixin
@@ -30,6 +31,7 @@ class ServerPanel(
     GraphMixin,
     SidebarMixin,
     SettingsMixin,
+    AppUpdateMixin,
     ConfigGeneralMixin,
     ConfigAdvancedMixin,
     ConfigFormMixin,
@@ -40,7 +42,7 @@ class ServerPanel(
     CommonMixin,
     tk.Frame,
 ):
-    def __init__(self, master, T, Btn, fonts, app_dir, on_ini_changed=None, on_activate=None):
+    def __init__(self, master, T, Btn, fonts, app_dir, on_ini_changed=None, on_activate=None, app_version=""):
         super().__init__(master, bg=T["bg"])
         self.T, self.Btn, self.F, self.app_dir = T, Btn, fonts, app_dir
         self.on_ini_changed, self.on_activate = on_ini_changed, on_activate
@@ -63,6 +65,7 @@ class ServerPanel(
         self.mcp_var = tk.StringVar(value="default")
         self._flash_id = None
         self._init_agents()
+        self._init_app_update(app_version)
         self._build()
         self.after(40, self._pump)
         self.after(1000, self._tick)

@@ -85,6 +85,18 @@ The app bundles a PowerShell script (`update-llama-server.ps1`) that fetches the
 
 The downloaded `llama-server.exe`, `llama.dll`, and CUDA runtime binaries end up in the llama-server folder beside of the exe, so the app finds them automatically.
 
+## Llama-Runner self-update
+
+A few seconds after start the app asks GitHub for the latest Llama-Runner release (turn this off in **Settings**: *Check GitHub for a new Llama-Runner release when the app starts*). If it is newer than the running version, a **⬆ vX.Y.Z** badge appears next to the app title and **Settings** shows **⬆ Update to vX.Y.Z**. **⬆ Check for app updates** checks on demand.
+
+Updating downloads the release `.zip`, checks its size and SHA-256, and swaps the files in place. Then it offers to restart, with the same questions as closing the app (running servers, unsaved changes).
+
+- Kept: the whole `config/` folder is left alone (`models.ini`, `settings.ini`, workflows, examples), as are downloaded llama.cpp binaries and your own files in `llama-server/`.
+- Replaced: `LlamaRunner.exe`, `runtime/`, the docs, `update-llama-server.ps1` and the bundled chat templates (edits to a bundled template are overwritten).
+- If any file cannot be replaced (no write access, file locked), everything is rolled back and nothing changes. In a protected folder such as `Program Files`, run the app as administrator once, or update by hand.
+- Old files are renamed to `*.llr-old` while the app runs and deleted on the next start.
+- Run from source: the app only reports the new release and offers the release page; update with `git pull`.
+
 ## Building from source
 
 ### Requirements
@@ -280,6 +292,7 @@ mcp_config   = ./config/mcp.json
 use_mcp      = 0
 hub_port     = 9930                 ; agent hub for workflows (0 = random port)
 tool_wait    = 50                   ; s an outside agent call waits before answering "still working, job N"
+check_updates = 1                   ; check GitHub for a new Llama-Runner release on start
 ```
 
 The checkboxes in the Settings tab save instantly. Paths need **Apply & save**.
