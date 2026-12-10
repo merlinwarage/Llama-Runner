@@ -256,7 +256,6 @@ ui-config | t | JSON with default UI settings
 ui-config-file | p | JSON file with default UI settings
 ui-mcp-proxy | b | Experimental MCP CORS proxy (untrusted environments: keep off)
 ui-mcp-proxy-allow-private-urls | f | Let the MCP proxy reach local/LAN addresses (anyone reaching the proxy reaches your network)
-ui-agent | f | Agent mode in Llama Chat with browser-side tools only (no server tools or MCP proxy)
 tools | t | Experimental built-in agent tools (or "all"); keep off in untrusted environments
 tools-runtime | t | Experimental: run tools in docker:<image>, podman:<image>, docker-container:<id>, podman-container:<id> or ssh:<target>
 mcp-servers-json | t | Experimental inline MCP server definitions (JSON)
