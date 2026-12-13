@@ -11,6 +11,7 @@ from tkinter import messagebox
 from server.args import browse_host, build_args, join_base, server_addr, unquote
 from server.constants import EXE_KEY, GLOBAL, IS_WIN, NO_WINDOW, OK_RE, PP_RE, TG_RE
 from server.ctrl_c import allow_ctrl_c_in_children, request_stop
+from server.detach import spawn_detached
 from server.winqos import disable_throttling
 
 # Own hidden console, but NOT a new process group: CREATE_NEW_PROCESS_GROUP disables Ctrl+C in the child,
@@ -150,14 +151,20 @@ class ProcessMixin:
         r.stopping, r.code, r.probing = False, None, False
         self._log(name, f"\u276F {subprocess.list2cmdline(cmd)}\n", "cmd")
         allow_ctrl_c_in_children()
+        err = None
         try:
-            r.proc = subprocess.Popen(cmd, cwd=os.path.dirname(exe) or None, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                      stdin=subprocess.DEVNULL, creationflags=SPAWN_FLAGS)
+            if IS_WIN:  # outside our process tree, or its speed follows this window's focus (server/detach.py)
+                r.proc, err = spawn_detached(cmd, os.path.dirname(exe), self.app_dir)
+            else:
+                r.proc = subprocess.Popen(cmd, cwd=os.path.dirname(exe) or None, stdout=subprocess.PIPE,
+                                          stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=SPAWN_FLAGS)
         except Exception as e:
             r.proc = None
             self._fail(name, f"Cannot start llama-server: {e}")
             return
-        if IS_WIN and not disable_throttling(r.proc.pid):
+        if err:  # the helper's own output (the reason) and its exit code follow through the reader
+            self._log(name, f"[{err}]\n", "err")
+        elif IS_WIN and not disable_throttling(r.proc.pid):
             self._log(name, "[could not opt llama-server out of Windows power throttling; it may slow down while the app is in the background]\n", "warn")
         threading.Thread(target=self._reader, args=(name, r.proc), daemon=True).start()
         self._refresh_item(name)

@@ -43,15 +43,15 @@ def allow_ctrl_c_in_children():
             pass
 
 
-def helper_command(app_dir):
-    """Command that runs send_ctrl_c_main in a separate process (frozen exe or from source)."""
+def helper_command(app_dir, mode="--send-ctrl-c"):
+    """Command that runs a launcher.py CLI helper mode in a separate process (frozen exe or from source)."""
     if getattr(sys, "frozen", False):
-        return [sys.executable, "--send-ctrl-c"]
+        return [sys.executable, mode]
     exe = sys.executable
     con = os.path.join(os.path.dirname(exe), "python.exe")
     if os.path.basename(exe).lower() == "pythonw.exe" and os.path.isfile(con):
         exe = con
-    return [exe, os.path.join(app_dir, "launcher.py"), "--send-ctrl-c"]
+    return [exe, os.path.join(app_dir, "launcher.py"), mode]
 
 
 def request_stop(proc, app_dir):

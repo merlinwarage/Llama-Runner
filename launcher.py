@@ -10,6 +10,28 @@ if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--send-ctrl-
     from server.ctrl_c import send_ctrl_c_main as _ctrl_c_main
     sys.exit(_ctrl_c_main(sys.argv[2:]))
 
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] == "--spawn-detached":
+    # helper: starts llama-server outside this app's process tree and exits with its pid (see server/detach.py).
+    # Kept inline: importing the server package would load the whole UI and slow every start.
+    def _spawn_main(argv):
+        import msvcrt, _winapi
+        if len(argv) < 2:
+            return -2
+        out = None
+        try:
+            out = msvcrt.open_osfhandle(_winapi.GetStdHandle(_winapi.STD_OUTPUT_HANDLE), 0)
+            p = subprocess.Popen(argv[1:], cwd=argv[0] or None, stdin=subprocess.DEVNULL, stdout=out,
+                                 stderr=subprocess.STDOUT, creationflags=0x08000000)  # CREATE_NO_WINDOW: own hidden console
+            return p.pid
+        except Exception as e:
+            if out is not None:
+                try:
+                    os.write(out, f"Cannot start llama-server: {e}\n".encode("utf-8", "replace"))
+                except OSError:
+                    pass
+            return -1
+    sys.exit(_spawn_main(sys.argv[2:]))
+
 if __name__ == "__main__" and len(sys.argv) > 2 and sys.argv[1] == "--after-update":
     # restarted by the app updater: wait for the old process to exit (files, ports, servers), then start normally
     from server.services.app_update import wait_pid as _wait_pid
