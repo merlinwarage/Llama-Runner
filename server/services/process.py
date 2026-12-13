@@ -11,6 +11,7 @@ from tkinter import messagebox
 from server.args import browse_host, build_args, join_base, server_addr, unquote
 from server.constants import EXE_KEY, GLOBAL, IS_WIN, NO_WINDOW, OK_RE, PP_RE, TG_RE
 from server.ctrl_c import allow_ctrl_c_in_children, request_stop
+from server.winqos import disable_throttling
 
 # Own hidden console, but NOT a new process group: CREATE_NEW_PROCESS_GROUP disables Ctrl+C in the child,
 # and Ctrl+C is how llama-server shuts down cleanly (see server/ctrl_c.py).
@@ -156,6 +157,8 @@ class ProcessMixin:
             r.proc = None
             self._fail(name, f"Cannot start llama-server: {e}")
             return
+        if IS_WIN and not disable_throttling(r.proc.pid):
+            self._log(name, "[could not opt llama-server out of Windows power throttling; it may slow down while the app is in the background]\n", "warn")
         threading.Thread(target=self._reader, args=(name, r.proc), daemon=True).start()
         self._refresh_item(name)
         if name == self.selected:

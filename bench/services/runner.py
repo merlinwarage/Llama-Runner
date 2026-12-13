@@ -73,6 +73,8 @@ class RunnerMixin:
                     self.q.put(("log", f"Cannot start llama-bench: {e}\n", "err"))
                     failed = True
                     break
+                from server.winqos import disable_throttling  # lazy: server/__init__ imports bench_panel (cycle at import time)
+                disable_throttling(self.proc.pid)
                 if self.stop_flag:  # stop() ran between the check above and Popen and saw the old proc
                     self._kill(self.proc)
                     self.proc.wait()
