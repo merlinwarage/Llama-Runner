@@ -32,6 +32,7 @@ class SettingsMixin:
         form.grid_columnconfigure(1, weight=1)
         rows = [("server_exe", "llama-server executable", "file", "relative paths are resolved against the app folder, then PATH"),
                 ("models_ini", "Models config (models.ini)", "file", "shared with the Benchmark menu"),
+                ("models_path", "Models folder", "dir", "if set, scans recursively for .gguf / .safetensors into models.ini"),
                 ("extra_args", "Extra args for every server", "text", "raw, appended to every command (e.g. --no-webui --metrics)"),
                 ("mcp_config", "MCP config path", "file", "passed as --mcp-servers-config; relative = app folder, then llama-server folder"),
                 ("hub_port", "Agent hub port", "text", "keep fixed so copied MCP configs stay valid; 0 = random"),
@@ -41,8 +42,8 @@ class SettingsMixin:
             self.svars[key] = var
             tk.Label(form, text=label, bg=T["term"], fg=T["text"], font=F["ui"], anchor="w").grid(row=i, column=0, sticky="w", padx=(14, 10), pady=6)
             self._entry(form, var).grid(row=i, column=1, sticky="ew", pady=6, ipady=3)
-            if kind == "file":
-                self.Btn(form, "\u2026", lambda k=key: self._browse_setting(k), T["panel2"], T["hover"], font=F["ui"], padx=10, pady=3).grid(row=i, column=2, padx=(6, 0))
+            if kind in ("file", "dir"):
+                self.Btn(form, "\u2026", lambda k=key, kd=kind: self._browse_setting(k, kd), T["panel2"], T["hover"], font=F["ui"], padx=10, pady=3).grid(row=i, column=2, padx=(6, 0))
             tk.Label(form, text=hint, bg=T["term"], fg=T["muted"], font=F["small"], anchor="w").grid(row=i, column=3, sticky="w", padx=10)
         checks = (("use_mcp", "Use MCP by default (each model can override this in its Config tab)"),
                   ("open_browser", "Open the WebUI in the browser when a server is ready"),
@@ -100,15 +101,23 @@ class SettingsMixin:
         ]
         block = tk.Frame(page, bg=T["bg"])
         block.grid(row=4, column=0, sticky="nw", padx=18, pady=2)
+        half = (len(shortcuts) + 1) // 2
         for i, (sc, desc) in enumerate(shortcuts):
-            tk.Label(block, text=sc, bg=T["bg"], fg=T["text"], font=F["small_b"], anchor="w", justify="left").grid(row=i, column=0, sticky="w", padx=(0, 6))
-            tk.Label(block, text=desc, bg=T["bg"], fg=T["muted"], font=F["small"], anchor="w", justify="left").grid(row=i, column=1, sticky="w", padx=(0, 6))
+            col, row = divmod(i, half)
+            c = col * 2
+            tk.Label(block, text=sc, bg=T["bg"], fg=T["text"], font=F["small_b"], anchor="w", justify="left").grid(
+                row=row, column=c, sticky="w", padx=(0 if col == 0 else 24, 6))
+            tk.Label(block, text=desc, bg=T["bg"], fg=T["muted"], font=F["small"], anchor="w", justify="left").grid(
+                row=row, column=c + 1, sticky="w", padx=(0, 6))
 
         return page
 
-    def _browse_setting(self, key):
+    def _browse_setting(self, key, kind="file"):
         cur = resolve_path(self.svars[key].get(), self.app_dir)
-        p = filedialog.askopenfilename(initialdir=os.path.dirname(cur) if cur and os.path.isdir(os.path.dirname(cur)) else self.app_dir)
+        if kind == "dir":
+            p = filedialog.askdirectory(initialdir=cur if cur and os.path.isdir(cur) else self.app_dir)
+        else:
+            p = filedialog.askopenfilename(initialdir=os.path.dirname(cur) if cur and os.path.isdir(os.path.dirname(cur)) else self.app_dir)
         if p:
             self.svars[key].set(os.path.normpath(p))
 
@@ -195,11 +204,13 @@ class SettingsMixin:
                                                          "open_browser": int(v["open_browser"]), "stop_on_exit": int(v["stop_on_exit"]),
                                                          "mcp_config": v["mcp_config"] or "mcp.json", "use_mcp": int(v["use_mcp"]),
                                                          "hub_port": hub_port, "tool_wait": tool_wait})
-            write_setting(self.settings_path, "paths", {"models_ini": v["models_ini"] or "models.ini"})
+            write_setting(self.settings_path, "paths", {"models_ini": v["models_ini"] or "models.ini",
+                                                        "models_path": v["models_path"]})
         except OSError as e:
             messagebox.showerror("Save failed", str(e))
             return
         self.s.update(server_exe=v["server_exe"] or "llama-server.exe", extra_args=v["extra_args"], models_ini=v["models_ini"] or "models.ini",
+                      models_path=v["models_path"],
                       open_browser=str(int(v["open_browser"])), stop_on_exit=str(int(v["stop_on_exit"])),
                       mcp_config=v["mcp_config"] or "mcp.json", use_mcp=str(int(v["use_mcp"])), hub_port=hub_port, tool_wait=tool_wait)
         if self.hub:
@@ -211,9 +222,14 @@ class SettingsMixin:
             self.reload_ini()
             if self.on_ini_changed:
                 self.on_ini_changed(self.ini_path)
+        added, scan_err = self.scan_models_path()
         self._after_change()
         if hub_was_running:
             self.flash("Agent hub port changed: restart the main server and re-copy MCP configs", self.T["warn"])
+        elif scan_err:
+            self.flash(f"Settings saved ({scan_err})", self.T["warn"])
+        elif added:
+            self.flash(f"Settings saved \u00B7 added {added} model(s) from folder")
         else:
             self.flash("Settings saved")
 

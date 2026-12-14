@@ -30,6 +30,7 @@ def load_srv_settings(path):
         if cp.has_option("server", k):
             s[k] = cp.get("server", k).strip()
     s["models_ini"] = cp.get("paths", "models_ini", fallback="models.ini").strip() or "models.ini"
+    s["models_path"] = cp.get("paths", "models_path", fallback="").strip()
     s["last_model"] = cp.get("state", "server_last_model", fallback="").strip()
     s["gguf_dir"] = cp.get("state", "gguf_dir", fallback="").strip()
     return s

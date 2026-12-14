@@ -46,6 +46,7 @@ class SidebarMixin:
         self.hf_btn = getattr(self, "hf_btn", None)
         self._hf_probe()
         self.reload_ini()
+        self.scan_models_path()
 
     def _hf_probe(self):
         """Check huggingface.co reachability in the background; repeat every 2 minutes."""

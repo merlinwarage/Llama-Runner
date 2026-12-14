@@ -45,7 +45,7 @@ import tkinter.font as tkfont
 from bench_panel import BenchPanel
 from server_panel import ServerPanel
 
-VERSION = "v11.2.2"
+VERSION = "v11.3.0"
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 LOG = os.path.join(APP_DIR, "runner.log")
 
@@ -222,6 +222,9 @@ class App(tk.Tk):
         if self.srv.dirty and not messagebox.askyesno("Unsaved changes", "Discard unsaved changes and reload models.ini?"):
             return
         self.srv.reload_ini()
+        added, _err = self.srv.scan_models_path()
+        if added:
+            self.srv.flash(f"Reloaded \u00B7 added {added} model(s) from folder")
 
     def sync_bench(self, path):
         try:
