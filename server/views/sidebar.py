@@ -196,7 +196,7 @@ class SidebarMixin:
             m.add_command(label="Copy model id", command=lambda: self._copy_model_id(name))
             if self.hf_ok:
                 m.add_command(label="Model info…", command=lambda: show_model_info(self, self.T, self.F, name))
-            m.add_command(label="Delete", command=self.delete)
+            m.add_command(label="Delete", command=lambda: self.delete(files=True))
         else:
             m.add_command(label="Open models.ini", command=self.open_ini)
         m.tk_popup(event.x_root, event.y_root)

@@ -64,6 +64,9 @@ kv-unified | b | Single unified KV buffer shared across all sequences
 kv-offload | b | KV cache offloading (default enabled)
 kv-unified-per-slot | t | Context limit per parallel slot
 cache-ram | t | Max prompt cache size in MiB (default 8192, -1 no limit, 0 disable)
+cache-disk | p:dir | Disk prompt cache directory: prompts dropped from the RAM cache are saved there and survive a restart (experimental, needs cache-ram, dir must exist)
+cache-disk-max-size | t | Max size of the disk prompt cache in MiB, oldest files removed first (default -1 = no limit)
+cache-disk-min-tokens | t | Min tokens for a prompt to be saved to and gained from the disk prompt cache (default 1024)
 cache-idle-slots | b | Save idle slots to the prompt cache (requires cache-ram)
 cache-prompt | b | Prompt caching (default enabled)
 cache-reuse | t | Min chunk size to reuse from cache via KV shifting (default 0)
@@ -152,6 +155,7 @@ reasoning-budget-message | t | Message injected before end-of-thinking when the 
 reasoning-preserve | b | Keep reasoning trace in the full history
 skip-chat-parsing | b | Force a pure content parser
 prefill-assistant | b | Prefill the assistant response if the last message is an assistant message
+chat-input-special | b | Parse special tokens in user chat messages (default enabled; not a security feature)
 escape | b | Process escape sequences (\n, \t, ...) (default true)
 special | f | Output special tokens
 spm-infill | f | Suffix/Prefix/Middle pattern for infill
@@ -271,6 +275,7 @@ models-dir | p:dir | Router mode: directory containing models
 models-preset | p | Router mode: INI file with model presets
 models-max | t | In [*]: 1 = LlamaRunner runs one server at a time; other values let several run side by side (0 = unlimited) and enable the agent graph. Router mode: max models loaded
 models-memory-margin | t | Router mode: MiB of device memory to keep free per device; unloads LRU models (default 0 = off)
+service-sock | p | Router mode: UNIX socket (ending in .sock) of the llama service API (default disabled)
 models-autoload | b | Router mode: automatically load models
 
 ## Logging

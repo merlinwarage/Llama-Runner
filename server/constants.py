@@ -18,10 +18,10 @@ APP_ONLY = {"stop-timeout", "mcp", "server-exe"}  # keys never passed to llama-s
 EXE_KEY = "server-exe"  # per-model llama-server executable; empty = the Settings path
 
 PATH_KEYS = {"model", "mmproj", "model-draft", "lora", "lora-scaled", "chat-template-file", "grammar-file",
-             "json-schema-file", "slot-save-path", "media-path", "api-key-file", "ssl-key-file", "ssl-cert-file",
-             "lookup-cache-static", "lookup-cache-dynamic", "spec-draft-model", "control-vector", "log-file",
-             "ui-config-file", "log-prompts-dir", "path", "models-dir", "models-preset", "video-ffmpeg-dir",
-             "shard"}
+             "json-schema-file", "slot-save-path", "cache-disk", "media-path", "api-key-file", "ssl-key-file",
+             "ssl-cert-file", "lookup-cache-static", "lookup-cache-dynamic", "spec-draft-model", "control-vector",
+             "log-file", "ui-config-file", "log-prompts-dir", "path", "models-dir", "models-preset",
+             "video-ffmpeg-dir", "shard", "service-sock"}
 
 MUST_JOIN = {"model", "mmproj", "model-draft"}
 
@@ -34,7 +34,8 @@ BOOL_FLAGS = {"jinja", "mlock", "no-mmap", "cont-batching", "no-cont-batching", 
 NEGATABLE = {"jinja", "mmap", "webui", "cont-batching", "warmup", "context-shift", "kv-offload", "slots", "op-offload",
              "perf", "direct-io", "repack", "escape", "log-jsonl", "log-prefix", "log-timestamps", "cors-credentials",
              "cache-idle-slots", "cache-prompt", "prefill-assistant", "skip-chat-parsing", "reasoning-preserve",
-             "spec-draft-backend-sampling", "models-autoload", "mmproj-auto", "ui-mcp-proxy", "kv-unified", "agent"}
+             "spec-draft-backend-sampling", "models-autoload", "mmproj-auto", "ui-mcp-proxy", "kv-unified", "agent",
+             "chat-input-special"}
 
 # "no-X" switches whose explicit false maps to the positive "--X"
 INVERSE_FLAGS = {"no-webui", "no-mmproj-offload", "no-mmap", "no-warmup", "no-cont-batching",
