@@ -14,7 +14,7 @@ from urllib.parse import quote
 
 from server.agents.hub import DEFAULT_WAIT, AgentHub, tool_name
 from server.agents.store import MAX_ROUNDS, WorkflowStore, link_opts, runner_key, slug
-from server.args import browse_host, server_addr, unquote
+from server.args import browse_host, server_addr
 from server.constants import GLOBAL
 from server.netutil import open_url
 from server.services.mcp import RUNTIME_DIR
@@ -1018,9 +1018,8 @@ class GraphMixin:
                             self.flash(f"Agent hub could not start: {e}", self.T["err"])
                 elif self.hub:
                     self.stop_hub()  # agentic mode off (also via a models.ini edit elsewhere): stop listening
-                g = self.doc.dict(GLOBAL) if self.doc.has(GLOBAL) else {}
                 mm = self.models_max()
-                self.g_info.config(text=f"models-max {mm or INF}  ·  ports from {unquote(g.get('port', '')) or '8080'}"
+                self.g_info.config(text=f"models-max {mm or INF}  ·  ports from {self.first_port()}"
                                         + ("" if self.multi_mode() else "  ·  one at a time")
                                         + (f"  ·  ⚠ {self.wstore.error}" if self.wstore.error else ""),
                                    fg=self.T["warn"] if not self.multi_mode() or self.wstore.error else self.T["muted"])

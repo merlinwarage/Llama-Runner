@@ -1,4 +1,6 @@
 """runner (split from server_panel.py)"""
+from server.constants import DEFAULT_PORT
+
 
 class Runner:
     def __init__(self, name, model=None):
@@ -8,7 +10,7 @@ class Runner:
         self.lines = []
         self.state = "idle"
         self.started = None
-        self.host, self.port = "127.0.0.1", "8080"
+        self.host, self.port = "127.0.0.1", DEFAULT_PORT
         self.pp = self.tg = ""
         self.stopping = False
         self.probing = False

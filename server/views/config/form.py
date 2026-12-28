@@ -8,12 +8,16 @@ from datetime import datetime
 from tkinter import filedialog
 from tkinter import messagebox
 
-from server.args import build_args, join_base, unquote
-from server.constants import EXE_KEY, FALSE, GLOBAL, LEGACY_LOAD, TRUE
+from server.args import join_base, server_addr, server_args, unquote
+from server.constants import DEFAULT_PORT, EXE_KEY, FALSE, GLOBAL, LEGACY_LOAD, TRUE
 from server.ini_doc import parse_kv
-from server.services.gguf_meta import model_info
+from server.services.exe_defaults import exe_defaults
+from server.services.gguf_meta import SAMPLING, model_info
 from server.settings_store import write_setting
 from server.views.config.spec import INT_KEYS, TRISTATE_FIELDS
+
+
+HINT_LEN = 34  # characters; longer defaults are cut
 
 
 class ConfigFormMixin:
@@ -131,57 +135,72 @@ class ConfigFormMixin:
         self.dirty = True
         self._after_change()
 
-    def _model_file_values(self):
-        """{key: value} the model file itself recommends; llama-server uses them where nothing else is set. Read in the
-        background: {} at first, the hints are refreshed when the header is there."""
-        model = unquote(self.fvars["model"].get())
-        if self.selected in (None, GLOBAL) or not model:
-            return {}
-        path = join_base(model, self.base_dir())
+    def _defaults_of(self, path, read):
+        """read(path) = {setting: default}, run in the background once per file version. None until it is there (the hints
+        are refreshed then), {} when there is no such file or it cannot be read."""
         try:
             key = (path, os.stat(path).st_mtime_ns)
         except OSError:
             return {}
-        if key in self.file_sampling:
-            return self.file_sampling[key] or {}
-        self.file_sampling[key], box = None, {}
+        if key in self.file_facts:
+            return self.file_facts[key]
+        self.file_facts[key], box = None, {}
 
-        def read():
+        def work():
             try:
-                box.update(model_info(path)["sampling"])
-            except (OSError, ValueError):
+                box.update(read(path))
+            except (OSError, ValueError, subprocess.SubprocessError):
                 pass
 
         def done():
             if t.is_alive():
                 self.after(50, done)
                 return
-            self.file_sampling[key] = box
-            if box:
-                self._after_change()
-        t = threading.Thread(target=read, daemon=True)
+            self.file_facts[key] = box
+            self._after_change()
+        t = threading.Thread(target=work, daemon=True)
         t.start()
         self.after(50, done)
-        return {}
+        return None
 
-    def _inherited_hint(self, key, g, from_file):
-        """(text, colour): where the value of an empty field comes from. Yellow = [*], blue = the model file."""
-        if self.selected == GLOBAL:
-            return "", self.T["warn"]
-        if key in g:
-            return f"\u21B3 global: {g[key]}", self.T["warn"]
-        return (f"\u21B3 model file: {from_file[key]}" if key in from_file else ""), self.T["accent"]
+    def _hint_sources(self, g):
+        """(model file values, llama.cpp defaults) for the selected section; None = still being read."""
+        exe = self.server_exe({EXE_KEY: self.fvars[EXE_KEY].get().strip() or g.get(EXE_KEY, "")})[1]
+        model = "" if self.selected in (None, GLOBAL) else join_base(self.fvars["model"].get(), self.base_dir())
+        return self._defaults_of(model, lambda p: model_info(p)["sampling"]), self._defaults_of(exe, exe_defaults)
+
+    def _inherited_hint(self, key, g, sources):
+        """(text, colour): what applies while the field is empty. Yellow = [*], blue = model file, grey = llama.cpp."""
+        T, (from_file, built_in) = self.T, sources
+        if key in g and self.selected != GLOBAL:
+            return f"\u21B3 global: {g[key]}", T["warn"]
+        if key in SAMPLING.values():
+            if from_file is None:
+                return "", T["muted"]  # don't show llama.cpp's value for a moment when the file may have its own
+            if key in from_file:
+                return f"\u21B3 model file: {from_file[key]}", T["accent"]
+        if key == "port" and not self.multi_mode():
+            return f"\u21B3 default: {DEFAULT_PORT}", T["muted"]  # the app always passes a port
+        v = (built_in or {}).get(key, "")
+        if not v or key == "models-max" or (key == "port" and self.multi_mode()):
+            return "", T["muted"]  # the app handles these two itself
+        if key in dict(TRISTATE_FIELDS):
+            return "\u21B3 " + {"on": "true", "off": "false"}.get(v, v), T["muted"]  # narrow cells: the colour says whose
+        v = v if len(v) <= HINT_LEN else v[:HINT_LEN - 1] + "\u2026"
+        if key in SAMPLING.values() and self.selected == GLOBAL:
+            return f"\u21B3 model file or llama.cpp: {v.split(' (')[0]}", T["muted"]
+        return f"\u21B3 llama.cpp: {v}", T["muted"]
 
     def _after_change(self):
         g = self.doc.dict(GLOBAL) if self.doc.has(GLOBAL) else {}
-        from_file = self._model_file_values()
+        sources = self._hint_sources(g)
         for key, lbl in self.hints.items():
             if key == "mcp":
                 base = {} if self.selected == GLOBAL else g
                 lbl.config(text=f"\u21B3 default: {'on' if self.mcp_enabled(base) else 'off'}" if self.mcp_var.get() == "default" else "")
                 continue
             v = self.fvars[key].get().strip() if key in self.fvars else ""
-            txt, col = ("", self.T["warn"]) if v else self._inherited_hint(key, g, from_file)
+            txt, col = ("", self.T["warn"]) if v else self._inherited_hint(key, g, sources)
             if key == EXE_KEY and not v and not txt:
                 dflt = self.s["server_exe"] or "llama-server"
                 col = self.T["warn"]
@@ -189,7 +208,7 @@ class ConfigFormMixin:
             lbl.config(text=txt, fg=col)
         for key, lbl in self.adv_hints.items():
             cur = self.advvars[key][1].get().strip()
-            txt, col = ("", self.T["warn"]) if cur else self._inherited_hint(key, g, from_file)
+            txt, col = ("", self.T["warn"]) if cur else self._inherited_hint(key, g, sources)
             lbl.config(text=txt, fg=col)
         self.dirty_lbl.config(text="\u25CF unsaved changes" if self.dirty else "")
         self.btn_save._bg = self.T["accent_bg"] if self.dirty else self.T["panel2"]
@@ -202,7 +221,10 @@ class ConfigFormMixin:
             merged = dict(g)
             merged.update(self._form_dict())
             exe, real, _own = self.server_exe(merged)
-            self.preview.insert("end", subprocess.list2cmdline([exe] + build_args(merged, self.base_dir(), self.s["extra_args"]) + self.mcp_args(real, merged)[0]))
+            host, port = server_addr(merged, self.s["extra_args"])
+            if self.multi_mode():
+                port = self._free_port(self.runners.get(self.selected), host, probe=False) or port
+            self.preview.insert("end", subprocess.list2cmdline([exe] + server_args(merged, self.base_dir(), self.s["extra_args"], port) + self.mcp_args(real, merged)[0]))
         self.preview.config(state="disabled")
         self._adv_refresh_headers()
 

@@ -2,7 +2,7 @@
 import os
 import shlex
 
-from server.constants import APP_ONLY, BOOL_FLAGS, FALSE, MUST_JOIN, NEGATABLE, INVERSE_FLAGS, PATH_KEYS, SHORT_FLAGS, TRUE
+from server.constants import APP_ONLY, BOOL_FLAGS, DEFAULT_PORT, FALSE, MUST_JOIN, NEGATABLE, INVERSE_FLAGS, PATH_KEYS, SHORT_FLAGS, TRUE
 
 
 def unquote(v):
@@ -54,14 +54,29 @@ def build_args(merged, base, extra=""):
         if k in PATH_KEYS:
             v = join_base(v, base, k in MUST_JOIN)
         args += [flag, v]
-    if extra.strip():
-        for t in shlex.split(extra, posix=False):
-            args.append(t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in "\"'" else t)
-    return args
+    return args + split_extra(extra)
 
-def server_addr(merged):
-    host = unquote(merged.get("host", "")) or "127.0.0.1"
-    port = unquote(merged.get("port", "")) or "8080"
+def split_extra(extra):
+    try:
+        tokens = shlex.split(extra or "", posix=False)
+    except ValueError:  # unbalanced quote; Settings refuses it, a hand edit of settings.ini does not
+        tokens = extra.split()
+    return [t[1:-1] if len(t) >= 2 and t[0] == t[-1] and t[0] in "\"'" else t for t in tokens]
+
+def server_args(merged, base, extra, port):
+    """build_args for a server the app talks to: exactly one --port, the given one, whatever merged and extra say."""
+    rest = split_extra(extra)
+    while "--port" in rest:
+        i = rest.index("--port")
+        del rest[i:i + 2]
+    return build_args({**merged, "port": port}, base) + rest
+
+def server_addr(merged, extra=""):
+    """(host, port) llama-server will listen on; as on its command line, the extra args win over models.ini."""
+    rest = split_extra(extra)
+    given = dict(zip(rest, rest[1:]))  # the last one counts
+    host = given.get("--host") or unquote(merged.get("host", "")) or "127.0.0.1"
+    port = given.get("--port") or unquote(merged.get("port", "")) or DEFAULT_PORT
     return host, port
 
 def browse_host(host):

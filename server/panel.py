@@ -68,7 +68,7 @@ class ServerPanel(
         self.ini_path, self.ini_mtime, self.ini_err = "", None, None
         self.fvars, self.hints, self.flagvars, self.svars = {}, {}, {}, {}
         self.advvars, self.adv_hints, self.adv_groups = {}, {}, []
-        self.file_sampling = {}  # (model path, mtime) -> sampling values of its GGUF header, None while being read
+        self.file_facts = {}  # (path, mtime) of a model or exe -> {setting: default it brings along}, None while being read
         self.mcp_var = tk.StringVar(value="default")
         self._flash_id = None
         self._init_agents()

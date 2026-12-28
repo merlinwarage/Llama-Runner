@@ -8,8 +8,8 @@ import urllib.request
 from bench_panel import resolve_path
 from tkinter import messagebox
 
-from server.args import browse_host, build_args, join_base, server_addr, unquote
-from server.constants import EXE_KEY, GLOBAL, IS_WIN, NO_WINDOW, OK_RE, PP_RE, TG_RE
+from server.args import browse_host, join_base, server_addr, server_args, unquote
+from server.constants import DEFAULT_PORT, EXE_KEY, GLOBAL, IS_WIN, NO_WINDOW, OK_RE, PP_RE, TG_RE
 from server.ctrl_c import allow_ctrl_c_in_children, request_stop
 from server.detach import spawn_detached
 from server.winqos import disable_throttling
@@ -109,23 +109,25 @@ class ProcessMixin:
                 self._flush()
                 self._set_chip()
             return
-        host, port = server_addr(merged)
+        host, port = server_addr(merged, self.s["extra_args"])
         if port_busy(port, host) and not messagebox.askyesno("Port in use", f"Something is already listening on port {port}.\nStart anyway?"):
             r.state = "idle"
             self._refresh_item(name)
             return
         self._spawn(name, r, exe, merged, mcp, host, port)
 
-    def _free_port(self, r, host):
-        """Lowest port from the [*] port upwards that no other runner of ours uses and nothing listens on at host."""
-        g = self.doc.dict(GLOBAL) if self.doc.has(GLOBAL) else {}
-        try:
-            base = int(unquote(g.get("port", "")) or 8080)
-        except ValueError:
-            base = 8080
+    def first_port(self):
+        """Where the ports of several servers start: --port of the extra args, else the [*] port."""
+        port = server_addr(self.merged(GLOBAL), self.s["extra_args"])[1]
+        return int(port if port.isdecimal() else DEFAULT_PORT)
+
+    def _free_port(self, r, host, probe=True):
+        """Lowest port from first_port upwards that no other runner of ours uses and nothing listens on at host
+        (probe=False skips that slow check, for the command preview)."""
+        base = self.first_port()
         used = {str(o.port) for o in self.runners.values() if o is not r and o.alive()}
         for p in range(base, min(base + 500, 65536)):
-            if str(p) not in used and not port_busy(p, host):
+            if str(p) not in used and not (probe and port_busy(p, host)):
                 return str(p)
         return None
 
@@ -135,17 +137,15 @@ class ProcessMixin:
             self._fail(name, f"models-max = {cap} in [*]: {cap} server(s) already running. "
                              "Stop one, or raise models-max (0 = unlimited).")
             return
-        host, _ = server_addr(merged)
-        port = self._free_port(r, host)
+        host, _ = server_addr(merged, self.s["extra_args"])
+        port = self._free_port(r, host)  # a per-model 'port' is ignored while several servers may run
         if not port:
-            self._fail(name, "No free port found above the [*] port.")
+            self._fail(name, f"No free port found from {self.first_port()} upwards.")
             return
-        merged = dict(merged)
-        merged["port"] = port  # a per-model 'port' is ignored while several servers may run
         self._spawn(name, r, exe, merged, mcp, host, port)
 
     def _spawn(self, name, r, exe, merged, mcp, host, port):
-        cmd = [exe] + build_args(merged, self.base_dir(), self.s["extra_args"]) + mcp
+        cmd = [exe] + server_args(merged, self.base_dir(), self.s["extra_args"], port) + mcp
         r.state, r.started, r.host, r.port = "loading", time.time(), host, port
         r.pp = r.tg = ""
         r.stopping, r.code, r.probing = False, None, False
@@ -270,7 +270,7 @@ class ProcessMixin:
         if not name or name == GLOBAL:
             return
         r = self.runners.get(name)
-        host, port = (r.host, r.port) if r and r.alive() else server_addr(self.merged(name))
+        host, port = (r.host, r.port) if r and r.alive() else server_addr(self.merged(name), self.s["extra_args"])
         open_url(f"http://{browse_host(host)}:{port}")
 
     def _mark_ready(self, r):

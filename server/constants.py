@@ -15,6 +15,8 @@ GLOBAL = "*"
 
 APP_ONLY = {"stop-timeout", "mcp", "server-exe"}  # keys never passed to llama-server
 
+DEFAULT_PORT = "9931"  # when no port is set; always passed on, because the default of llama-server differs between builds
+
 EXE_KEY = "server-exe"  # per-model llama-server executable; empty = the Settings path
 
 PATH_KEYS = {"model", "mmproj", "model-draft", "lora", "lora-scaled", "chat-template-file", "grammar-file",
