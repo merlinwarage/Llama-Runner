@@ -18,6 +18,7 @@ from server.views.config.general import ConfigGeneralMixin
 from server.views.config.advanced import ConfigAdvancedMixin
 from server.views.config.form import ConfigFormMixin
 from server.views.config.actions import ModelActionsMixin
+from server.views.config.autotune import AutotuneMixin
 from server.services.ini_store import IniStoreMixin
 from server.services.mcp import McpMixin
 from server.services.process import ProcessMixin
@@ -36,6 +37,7 @@ class ServerPanel(
     ConfigAdvancedMixin,
     ConfigFormMixin,
     ModelActionsMixin,
+    AutotuneMixin,
     IniStoreMixin,
     McpMixin,
     ProcessMixin,

@@ -28,7 +28,7 @@ MUST_JOIN = {"model", "mmproj", "model-draft"}
 BOOL_FLAGS = {"jinja", "mlock", "no-mmap", "cont-batching", "no-cont-batching", "no-webui", "metrics", "slots",
               "no-slots", "kv-unified", "no-kv-offload", "swa-full", "verbose", "log-timestamps", "log-prefix",
               "no-warmup", "embedding", "embeddings", "reranking", "no-context-shift", "context-shift",
-              "cpu-moe", "no-host", "no-op-offload", "check-tensors", "no-perf", "special", "mmap", "webui",
+              "cpu-moe", "moe-cache-fit", "no-host", "no-op-offload", "check-tensors", "no-perf", "special", "mmap", "webui",
               "warmup", "kv-offload", "op-offload", "direct-io", "no-direct-io", "no-mmproj-offload"}
 
 NEGATABLE = {"jinja", "mmap", "webui", "cont-batching", "warmup", "context-shift", "kv-offload", "slots", "op-offload",

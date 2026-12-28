@@ -175,6 +175,24 @@ n-cpu-moe = 28
 ctx-size = 65536
 ```
 
+## Auto-configure
+
+**Config tab → ⚙ Auto-configure…** checks the PC and the selected model, then suggests load settings.
+
+- **What it checks**: GPUs (as your `llama-server` build sees them) and the VRAM that is really free, including what other programs use, RAM, physical/performance cores, the type of drive the model is on, and the model's real memory layout. The layout comes from `llama-fit-params`, which ships with newer llama.cpp builds and must be in the same folder as the `llama-server` used for that model.
+- **Any model**: there is no built-in model list. A new architecture works as soon as your llama.cpp build supports it.
+- **Goals**: *Balanced* (up to 64k context), *Max speed* (up to 32k, larger micro-batch if it fits), *Max context* (as much as fits, up to the model's own limit). A larger context that you set for the model yourself is kept in *Balanced* when it fits.
+- **Models larger than the VRAM**: dense models get a moderate context and leave the layer placement to `fit`. MoE models use llama.cpp's MoE cache (`moe-cache-fit`): the experts stay in RAM and the busiest ones are cached in VRAM.
+- **MTP**: models that contain their own draft layers get speculative decoding (`spec-type = draft-mtp`).
+- **Your llama-server build decides**: options that a build does not know are not suggested for it.
+- **What it sets**: context, KV cache type, micro-batch, threads, projector offload, load mode, MoE cache and MTP. Manual placement (`cpu-moe`, `override-tensor`, ...) is only removed when everything fits in VRAM. Temperature and other sampling values are left alone, because they depend on the model and not on the PC.
+- **Nothing is saved automatically**: every suggestion shows the old value and the reason, and can be unticked. **Fill in settings** only fills in the form; `Ctrl+S` saves it, **Revert** undoes it.
+- **Save as copy** writes the ticked settings to a new model entry (`<name>-auto`) right away and leaves the original as it is, so you can compare both.
+
+Stop running servers first: their VRAM counts as used.
+
+**⏱ Test speed…** (optional) measures instead of calculating. It starts the real `llama-server` with your settings and the suggested ones, then changes one setting at a time (MoE cache CPU share, MTP draft length, micro-batch, CPU threads) and keeps a change only if it is at least 5% faster and leaves some VRAM free. Variants are ranked by the time for one typical answer (2000 prompt tokens, 400 generated). Large models take several minutes, because every run loads the model again. **Stop** ends the test and its server at once.
+
 ## MCP
 
 Set once in **Settings**:

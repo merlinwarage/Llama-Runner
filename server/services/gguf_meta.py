@@ -1,0 +1,74 @@
+"""Minimal GGUF header reader: the few architecture keys Auto-configure needs. No tkinter imports here."""
+import os
+import struct
+
+from server.services.ini_store import PART_RE
+
+_FMT = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
+_STR, _ARR = 8, 9
+MAX_STR = 1 << 26  # a longer string means a damaged header
+
+
+def read_meta(path):
+    """{key: value} of the whole header; arrays are skipped. ValueError when not a GGUF file."""
+    with open(path, "rb") as f:
+        def num(fmt):
+            raw = f.read(struct.calcsize(fmt))
+            if len(raw) != struct.calcsize(fmt):
+                raise ValueError("truncated GGUF header")
+            return struct.unpack(fmt, raw)[0]
+
+        def text(skip=False):
+            n = num("<Q")
+            if n > MAX_STR:
+                raise ValueError("damaged GGUF header")
+            if skip:
+                f.seek(n, 1)
+                return None
+            return f.read(n).decode("utf-8", "replace")
+
+        def value(t):
+            if t == _STR:
+                return text()
+            if t != _ARR:
+                if t not in _FMT:
+                    raise ValueError(f"unknown GGUF value type {t}")
+                return num(_FMT[t])
+            sub, n = num("<I"), num("<Q")
+            if sub in _FMT:
+                f.seek(n * struct.calcsize(_FMT[sub]), 1)
+            else:
+                for _ in range(n):
+                    text(skip=True) if sub == _STR else value(sub)
+            return None
+
+        if f.read(4) != b"GGUF":
+            raise ValueError("not a GGUF file")
+        num("<I")
+        num("<Q")
+        meta = {}
+        for _ in range(num("<Q")):
+            key = text()
+            meta[key] = value(num("<I"))
+        return meta
+
+
+def model_info(path):
+    """{arch, train_ctx, moe, mtp, layers} with 0 / False for what the file does not say. mtp = the file carries its own
+    draft layers (multi-token prediction)."""
+    meta = read_meta(path)
+    arch = meta.get("general.architecture") or ""
+    return {"arch": arch, "train_ctx": meta.get(f"{arch}.context_length") or 0,
+            "moe": bool(meta.get(f"{arch}.expert_count")), "mtp": bool(meta.get(f"{arch}.nextn_predict_layers")),
+            "layers": meta.get(f"{arch}.block_count") or 0}
+
+
+def missing_shards(path):
+    """File names of the '-0000N-of-0000M' parts that are not next to the first one."""
+    stem, ext = os.path.splitext(path)
+    m = PART_RE.search(stem)
+    if not m:
+        return []
+    width, total = len(m.group(1)), int(m.group(2))
+    names = [f"{stem[:m.start(1)]}{i:0{width}d}{stem[m.end(1):]}{ext}" for i in range(1, total + 1)]
+    return [os.path.basename(n) for n in names if not os.path.isfile(n)]

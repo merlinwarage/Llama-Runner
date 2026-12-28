@@ -87,7 +87,9 @@ check-tensors | f | Check model tensor data for invalid values
 fit | c:on,off | Adjust unset arguments to fit in device memory (default on)
 fit-target | t | Target margin per device in MiB, comma-separated (default 1024)
 fit-ctx | t | Minimum ctx size --fit may set (default 4096)
+moe-cache-fit | f | Size the MoE cache from the free memory at start; fills in only the MoE cache settings that are not set
 moe-cache-mib | t | GPU cache MiB for MoE experts kept in CPU (default 0 = off)
+moe-cache-host-mib | t | RAM tier in MiB between the MoE cache and the model files, for models larger than RAM (default 0 = off)
 moe-cache-cpu-share | t | Share of MoE cache misses the CPU computes once the cache is full, 0-1 (default 0.00)
 n-cpu-ffn | t | Keep dense FFN weights of the first N layers in CPU
 cpu-moe | f | Keep all MoE weights in CPU
