@@ -179,9 +179,15 @@ def messages(facts, focus):
     out = [f"MODEL: {facts['name']}", f"file: {_shown('model', m.get('model', ''))} ({_gb(facts['size'])})"]
     out.append(f"architecture: {info['arch'] or 'unknown'}, {'mixture of experts' if info['moe'] else 'dense'}, trained "
                f"context: {info['train_ctx'] or 'unknown'}, own draft layers (MTP): {'yes' if info['mtp'] else 'no'}")
-    if info["sampling"]:
-        out.append("sampling values recommended in the model file: "
-                   + ", ".join(f"{k} = {v}" for k, v in info["sampling"].items()))
+    # llama-server applies the file's sampling values by itself wherever neither the model nor [*] sets one
+    active = [f"{k} = {v}" for k, v in info["sampling"].items() if k not in m]
+    beaten = [f"{k} = {v}" for k, v in info["sampling"].items() if k in m]
+    if active:
+        out.append("sampling values from the model file, already in effect although they are not listed under CURRENT "
+                   "SETTINGS (do not suggest adding them): " + ", ".join(active))
+    if beaten:
+        out.append("sampling values recommended in the model file, but the current settings decide instead: "
+                   + ", ".join(beaten))
     out.append("\nPC:")
     out += [f"GPU: {g['name']}, {_gb(g['total'])} VRAM" for g in hw["gpus"]] or ["GPU: none usable"]
     out.append(f"CPU: {hw['cpu']['name']}, {hw['cpu']['cores']} cores; RAM: {_gb(hw['ram'][0])}")
@@ -288,6 +294,8 @@ def judge(facts, suggestions, options=""):
     """([(key, now, new, reason)], {keys not ticked by default}, [notes]) from the raw suggestions."""
     merged, own, room = facts["merged"], facts["own"], facts["hw"]["room"]
     rows, risky, big, bad, seen, notes = [], set(), False, [], set(), []
+    from_file = {k: v for k, v in facts["info"]["sampling"].items() if k not in merged}
+    active = []
     for s in suggestions[:MAX_ROWS * 2]:
         key = str(s.get("setting", "")).strip().lstrip("-")
         if key in seen:
@@ -308,6 +316,9 @@ def judge(facts, suggestions, options=""):
             continue
         if (new == "" and key not in own) or (new and key in merged and _same(merged[key] or "on", new)):
             continue
+        if new and key in from_file and _same(from_file[key], new):
+            active.append(f"{key} = {new}")
+            continue
         why = " ".join(str(s.get("reason", "")).split())[:300]
         cfg = {k: v for k, v in merged.items() if k != key}
         if new:
@@ -318,8 +329,12 @@ def judge(facts, suggestions, options=""):
                 risky.add(key)
                 big = True
                 why += f"  Checked: needs {_gb(need)} of {_gb(room)} VRAM, so it would run slower."
-        now = (unquote(merged[key]) or "on") + ("" if key in own else "  (global)") if key in merged else "not set"
+        now = (unquote(merged[key]) or "on") + ("" if key in own else "  (global)") if key in merged else \
+            f"{from_file[key]}  (model file)" if key in from_file else "not set"
         rows.append((key, now, new, why))
+    if active:
+        notes.append(f"Left out, because it is already in effect: {', '.join(active)}. llama-server takes it from the model "
+                     "file when it is not set here or in [*].")
     if bad:
         notes.append("Ignored, because the check failed: " + "; ".join(bad))
     speed = [r[0] for r in rows if r[0] in SPEED_KEYS]
