@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+import threading
 from bench_panel import resolve_path
 from datetime import datetime
 from tkinter import filedialog
@@ -10,6 +11,7 @@ from tkinter import messagebox
 from server.args import build_args, join_base, unquote
 from server.constants import EXE_KEY, FALSE, GLOBAL, LEGACY_LOAD, TRUE
 from server.ini_doc import parse_kv
+from server.services.gguf_meta import model_info
 from server.settings_store import write_setting
 from server.views.config.spec import INT_KEYS, TRISTATE_FIELDS
 
@@ -129,22 +131,66 @@ class ConfigFormMixin:
         self.dirty = True
         self._after_change()
 
+    def _model_file_values(self):
+        """{key: value} the model file itself recommends; llama-server uses them where nothing else is set. Read in the
+        background: {} at first, the hints are refreshed when the header is there."""
+        model = unquote(self.fvars["model"].get())
+        if self.selected in (None, GLOBAL) or not model:
+            return {}
+        path = join_base(model, self.base_dir())
+        try:
+            key = (path, os.stat(path).st_mtime_ns)
+        except OSError:
+            return {}
+        if key in self.file_sampling:
+            return self.file_sampling[key] or {}
+        self.file_sampling[key], box = None, {}
+
+        def read():
+            try:
+                box.update(model_info(path)["sampling"])
+            except (OSError, ValueError):
+                pass
+
+        def done():
+            if t.is_alive():
+                self.after(50, done)
+                return
+            self.file_sampling[key] = box
+            if box:
+                self._after_change()
+        t = threading.Thread(target=read, daemon=True)
+        t.start()
+        self.after(50, done)
+        return {}
+
+    def _inherited_hint(self, key, g, from_file):
+        """(text, colour): where the value of an empty field comes from. Yellow = [*], blue = the model file."""
+        if self.selected == GLOBAL:
+            return "", self.T["warn"]
+        if key in g:
+            return f"\u21B3 global: {g[key]}", self.T["warn"]
+        return (f"\u21B3 model file: {from_file[key]}" if key in from_file else ""), self.T["accent"]
+
     def _after_change(self):
         g = self.doc.dict(GLOBAL) if self.doc.has(GLOBAL) else {}
+        from_file = self._model_file_values()
         for key, lbl in self.hints.items():
             if key == "mcp":
                 base = {} if self.selected == GLOBAL else g
                 lbl.config(text=f"\u21B3 default: {'on' if self.mcp_enabled(base) else 'off'}" if self.mcp_var.get() == "default" else "")
                 continue
             v = self.fvars[key].get().strip() if key in self.fvars else ""
-            txt = f"\u21B3 global: {g[key]}" if (not v and key in g and self.selected != GLOBAL) else ""
+            txt, col = ("", self.T["warn"]) if v else self._inherited_hint(key, g, from_file)
             if key == EXE_KEY and not v and not txt:
                 dflt = self.s["server_exe"] or "llama-server"
+                col = self.T["warn"]
                 txt = "\u21B3 settings: " + (dflt if len(dflt) <= 48 else "\u2026" + dflt[-47:])
-            lbl.config(text=txt)
+            lbl.config(text=txt, fg=col)
         for key, lbl in self.adv_hints.items():
             cur = self.advvars[key][1].get().strip()
-            lbl.config(text=f"\u21B3 global: {g[key]}" if (not cur and key in g and self.selected != GLOBAL) else "")
+            txt, col = ("", self.T["warn"]) if cur else self._inherited_hint(key, g, from_file)
+            lbl.config(text=txt, fg=col)
         self.dirty_lbl.config(text="\u25CF unsaved changes" if self.dirty else "")
         self.btn_save._bg = self.T["accent_bg"] if self.dirty else self.T["panel2"]
         self.btn_save.config(bg=self.btn_save._bg)
