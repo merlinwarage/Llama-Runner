@@ -6,7 +6,8 @@ the same weights differently. Nothing here depends on the architecture: a new mo
 build supports it. Layers / MoE tensors that do not fit are left to llama-server's own --fit, which
 sees the VRAM that is free at start; so this module chooses what --fit does not: context, KV type, batch, projector.
 MoE models larger than the VRAM use the MoE cache instead of --fit's fixed placement (--moe-cache-fit sizes it at
-start), and models with their own draft layers get MTP speculative decoding - both only if this build knows them.
+start). Speculative decoding: a DFlash draft model that lies near the model (drafters.py) if both fit in VRAM, else MTP
+for models with their own draft layers. All of this only if the build knows it.
 """
 import os
 import re
@@ -16,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from server.args import build_args, join_base, unquote
 from server.constants import FALSE, IS_WIN, NO_WINDOW, TRUE
-from server.services import hardware
+from server.services import drafters, hardware
 from server.services.gguf_meta import NO_INFO, missing_shards, model_info
 
 # what the model is used for: (key, label, explanation)
@@ -49,6 +50,7 @@ CACHE_UBATCH = 1024           # prompt experts are uploaded once per ubatch; lar
 CACHE_MIN_MIB = 2048          # below this the context is made smaller instead
 MTP_WORK_MIB = 800            # draft context of the model's own MTP layers (756 measured on a 27B)
 MTP = {"spec-type": "draft-mtp", "spec-draft-n-max": "2", "spec-draft-type-k": "q8_0", "spec-draft-type-v": "q8_0"}
+TEST_SPARE_MIB = 400          # the speed test may go this far over the budget: it sees what is really left
 HOST = ("Host", "CPU")
 MEM_RE = re.compile(r"^(\S+) (\d+) (\d+) (\d+)\s*$")
 
@@ -116,7 +118,9 @@ def help_text(exe):
 def features(exe):
     """Options this llama-server build knows, from its --help (builds differ, a model can have its own exe)."""
     text = help_text(exe)
-    return {"moe_cache": "--moe-cache-fit" in text and "--moe-cache-cpu-share" in text, "mtp": "draft-mtp" in text}
+    spec = re.search(r"--spec-type\s+(\S+)", text)
+    return {"moe_cache": "--moe-cache-fit" in text and "--moe-cache-cpu-share" in text, "mtp": "draft-mtp" in text,
+            "spec": set(spec.group(1).split(",")) if spec else set()}
 
 
 def _cap(use, train_ctx, own_ctx, limit="cap"):
@@ -298,7 +302,17 @@ def _rows(c, merged, own, hw, proj, moe, table, mtp):
             want("n-gpu-layers", "auto", "more layers than fit; a fixed number switches 'fit' off")
     elif on_gpu:
         notes.append(f"Manual placement ({', '.join(manual)}) is left as it is.")
-    if mtp and "spec-type" not in merged:
+    draft = c["draft"]
+    if draft:
+        why = {"spec-type": f"a {drafters.LABEL[draft['type']]} draft model for this model is on this PC and both fit in VRAM: "
+                            "usually faster generation, same quality",
+               "spec-draft-model": "the draft model",
+               "spec-draft-n-ubatch": "saves VRAM",
+               "spec-draft-n-max": "draft length from llama.cpp's examples; Test speed tries others"}
+        for key, val in drafters.settings(draft).items():
+            if (val or key in own) and not (key == "spec-draft-model" and drafters.named(merged)):
+                want(key, val, why.get(key, "belongs to another drafter"))
+    elif mtp and "spec-type" not in merged:
         for key, val in MTP.items():
             if key not in merged:
                 want(key, val, "this model has its own draft layers (MTP): faster generation, same quality"
@@ -330,9 +344,28 @@ def _rows(c, merged, own, hw, proj, moe, table, mtp):
     return rows, notes
 
 
+def _dflash(path, info, can, merged, set_draft, notes):
+    """The DFlash drafts to suggest or to test; why one cannot be used goes to notes."""
+    if unquote(merged.get("spec-type", "")).lower() == "none" or _no_text(merged):
+        return []
+    if set_draft and not drafters.belongs(set_draft, info):
+        notes.append(f"The draft model {os.path.basename(set_draft['file'])} was made for another model: its size does not "
+                     "match, so it cannot work with this one.")
+        return []
+    found = [] if drafters.named(merged) and not set_draft else drafters.find(path, info)
+    if set_draft:
+        found = [set_draft] + [d for d in found if not os.path.samefile(d["file"], set_draft["file"])]
+    good = [d for d in found if d["type"] in can["spec"]]
+    if found and not good:
+        notes.append(f"A {drafters.LABEL[found[0]['type']]} draft model ({os.path.basename(found[0]['file'])}) is on this "
+                     "PC, but this llama-server build does not support that type.")
+    return good
+
+
 def analyse(exe, merged, own, base):
-    """{'hw': ..., 'info': ..., 'plans': {use: (choice, rows, notes, keys to leave unticked)}}; TuneError with the reason
-    when impossible. 'images' is only planned for a model with a vision projector.
+    """{'hw': ..., 'info': ..., 'mtp': has usable MTP layers, 'drafts': usable DFlash drafts,
+    'plans': {use: (choice, rows, notes, keys to leave unticked)}}; TuneError with the reason when impossible.
+    'images' is only planned for a model with a vision projector.
     Slow (a few seconds, starts helper processes): call it from a worker thread."""
     if not os.path.isfile(exe):
         raise TuneError(f"llama-server not found:\n{exe}")
@@ -358,6 +391,9 @@ def analyse(exe, merged, own, base):
     proj = _mib(proj_file) if proj_file else 0
     draft = join_base(merged.get("spec-draft-model", "") or merged.get("model-draft", ""), base)
     extra = _mib(draft) if draft else 0
+    set_draft = drafters.configured(merged, base)
+    if set_draft:
+        extra = 0  # counted below, with its context
     shards = [join_base(s.strip(), base) for s in unquote(merged.get("shard", "")).split(",") if s.strip()]
     for s in shards:
         if not os.path.isfile(s):
@@ -382,8 +418,12 @@ def analyse(exe, merged, own, base):
         budgets = {}
         hw["budget"] = max(0, hw["ram"][1] - RAM_SPARE_MIB) - extra
     mtp = can["mtp"] and info["mtp"]
-    if mtp and unquote(merged.get("spec-type", "draft-mtp")).lower() != "none":
+    unset, spec_notes = "spec-type" not in merged, []
+    spare = hw["budget"]  # without room for MTP
+    if mtp and not set_draft and (unset or drafters.kind(merged) == "mtp"):
         hw["budget"] -= MTP_WORK_MIB
+    dflash = _dflash(path, info, can, merged, set_draft, spec_notes) if gpus else []
+    small = dict(merged, **{"spec-draft-n-ubatch": str(drafters.UBATCH)})  # as a suggested draft runs
     probe = Prober(exe, merged, base, budgets)
     train, own_ctx = info["train_ctx"], unquote(own.get("ctx-size", ""))
     own_ctx = int(own_ctx) if own_ctx.isdigit() else 0
@@ -401,19 +441,56 @@ def analyse(exe, merged, own, base):
         with ThreadPoolExecutor(max_workers=4) as pool:
             kvs = [kv for kv, ok in zip(KV, pool.map(works, KV)) if ok]
 
-            def pick(use):
-                c = _choose(use, probe, hw, train, proj, kvs, own_ctx)
+            counted = set_draft if drafters.kind(merged) != "none" else None
+
+            def plan(use, d, cfg, budget):
+                def both(ctx, kv, ubatch, experts_in_ram=False):
+                    gpu, host = probe(ctx, kv, ubatch, experts_in_ram)
+                    more = drafters.need_mib(d, ctx, cfg, ubatch) if d else 0
+                    return (gpu + more, host) if gpus else (gpu, host + more)
+                room = dict(hw, budget=budget)
+                c = _choose(use, both, room, train, proj, kvs, own_ctx)
                 if c["spill"] and info["moe"] and can["moe_cache"] and "q8_0" in kvs \
                         and not any(g["shared"] for g in gpus):  # nothing to gain when VRAM is RAM
-                    c = _choose_cached(use, probe, hw, train, proj, own_ctx) or c
-                return dict(c, layers=info["layers"])
+                    c = _choose_cached(use, both, room, train, proj, own_ctx) or c
+                return dict(c, layers=info["layers"], budget=budget, draft=None)
+
+            def pick(use):
+                c = plan(use, counted, merged, hw["budget"])
+                # worth it only if nothing has to leave the GPU and enough context is left; chat gives up some for speed
+                least = LIMITS[use]["partial"] if use == "chat" else LIMITS[use]["enough"] or c["ctx"]
+                for d in (dflash[:1] if set_draft else dflash) if unset else []:  # the largest one that fits
+                    new = plan(use, d, small, spare)
+                    if not new["spill"] and not new.get("cache") and new["ctx"] >= min(c["ctx"], least):
+                        c = dict(new, draft=d)
+                        break
+                d, cfg = (c["draft"], small) if c["draft"] else (counted, merged)
+                bare = c["need"] - (drafters.need_mib(d, c["ctx"], cfg, c["ubatch"]) if d else 0)
+                # drafts to measure: those that fit, else the smallest; the MoE cache makes room for any of them
+                fit = [x for x in dflash if c.get("cache")
+                       or bare + drafters.need_mib(x, c["ctx"], small, c["ubatch"]) <= spare]
+                room = c if fit else None
+                if dflash and not fit:  # maybe with less context or a smaller KV type
+                    new = plan(use, dflash[-1], small, spare + TEST_SPARE_MIB)
+                    room = new if not new["spill"] and not new.get("cache") and new["ctx"] >= min(c["ctx"], least) else None
+                return dict(c, tests=fit or dflash[-1:], tests_room=room and (room["ctx"], room["kv"]))
             uses = [u for u, *_ in USES if u != "images" or proj]
             done = dict(zip(uses, pool.map(pick, uses)))
     except (OSError, subprocess.SubprocessError) as e:
         raise TuneError(f"llama-fit-params failed: {e}") from e
     plans, (extra_rows, off, extra_notes) = {}, sampling_rows(info["sampling"], merged, own)
     for use, c in done.items():
-        rows, notes = _rows(c, merged, own, hw, proj, info["moe"], sum(map(_mib, shards)), mtp)
+        rows, notes = _rows(c, merged, own, dict(hw, budget=c["budget"]), proj, info["moe"], sum(map(_mib, shards)),
+                            mtp and not set_draft)
+        notes += spec_notes
+        if c["draft"]:
+            size = drafters.need_mib(c["draft"], c["ctx"], small, c["ubatch"])
+            notes.append(f"The draft model is counted with about {_gb(size)} of VRAM. This is an estimate, "
+                         "llama-fit-params cannot measure it.")
+        elif dflash and unset:
+            notes.append(f"No {drafters.LABEL[dflash[-1]['type']]} draft model is suggested: model, draft and enough context do not "
+                         f"fit in VRAM together. Found on this PC: {', '.join(os.path.basename(d['file']) for d in dflash)}. "
+                         "'Test speed' measures whether one helps anyway.")
         if extra:
             notes.append(f"The draft model is counted by its file size only ({_gb(extra)}).")
         if sum(g["hidden"] for g in gpus) > 300:
@@ -424,4 +501,4 @@ def analyse(exe, merged, own, base):
         if any(g["shared"] for g in gpus):
             notes.append("Integrated graphics use system RAM, so programs that need RAM leave less for the model.")
         plans[use] = (c, rows + extra_rows, notes + extra_notes, off)
-    return {"hw": hw, "info": info, "plans": plans, "mtp": mtp}
+    return {"hw": hw, "info": info, "plans": plans, "mtp": mtp, "drafts": dflash}

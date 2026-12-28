@@ -18,7 +18,6 @@ import urllib.request
 import zipfile
 
 REPO = "merlinwarage/Llama-Runner"
-API_LATEST = f"https://api.github.com/repos/{REPO}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
 EXE_IN_ZIP = "LlamaRunner.exe"
 OLD = ".llr-old"
@@ -45,15 +44,15 @@ def _get(url, timeout, ua, accept=None):
     return urllib.request.urlopen(req, timeout=timeout)  # system proxy honoured (corporate networks)
 
 
-def fetch_latest(current, timeout=10):
+def fetch_latest(current, timeout=10, repo=REPO):
     """Latest published (non-draft, non-prerelease) release: dict(tag, name, notes, page, asset, size, digest)."""
-    with _get(API_LATEST, timeout, f"LlamaRunner/{current}", "application/vnd.github+json") as r:
+    with _get(f"https://api.github.com/repos/{repo}/releases/latest", timeout, f"LlamaRunner/{current}", "application/vnd.github+json") as r:
         rel = json.loads(r.read().decode("utf-8"))
     zips = [a for a in rel.get("assets") or [] if a.get("name", "").lower().endswith(".zip")]
     zips.sort(key=lambda a: "x64" not in a["name"].lower())  # prefer the x64 build
     a = zips[0] if zips else {}
     return dict(tag=rel.get("tag_name") or "", name=rel.get("name") or "", notes=(rel.get("body") or "").strip(),
-                page=rel.get("html_url") or RELEASES_URL, asset=a.get("browser_download_url") or "",
+                page=rel.get("html_url") or f"https://github.com/{repo}/releases/latest", asset=a.get("browser_download_url") or "",
                 size=int(a.get("size") or 0), digest=a.get("digest") or "")
 
 
@@ -81,18 +80,19 @@ def download(info, dest, current, progress=None, timeout=30):
         raise IOError("download checksum mismatch (sha256)")
 
 
-def _release_root(staging):
-    """The folder holding LlamaRunner.exe: the zip root or its single top-level folder."""
-    if os.path.isfile(os.path.join(staging, EXE_IN_ZIP)):
+def _release_root(staging, exe):
+    """The folder holding exe: the zip root or its single top-level folder."""
+    if os.path.isfile(os.path.join(staging, exe)):
         return staging
     subs = [os.path.join(staging, d) for d in os.listdir(staging) if os.path.isdir(os.path.join(staging, d))]
     for d in subs:
-        if os.path.isfile(os.path.join(d, EXE_IN_ZIP)):
+        if os.path.isfile(os.path.join(d, exe)):
             return d
-    raise IOError(f"{EXE_IN_ZIP} not found in the release archive")
+    raise IOError(f"{exe} not found in the release archive")
 
 
-def extract(zip_path, staging):
+def unzip(zip_path, staging, exe):
+    """Check and unpack a release zip; returns the folder in it that holds exe."""
     base = os.path.abspath(staging)
     with zipfile.ZipFile(zip_path) as z:
         bad = z.testzip()
@@ -103,7 +103,11 @@ def extract(zip_path, staging):
             if p != base and not p.startswith(base + os.sep):
                 raise IOError(f"unsafe path in archive: {n}")
         z.extractall(base)
-    root = _release_root(base)
+    return _release_root(base, exe)
+
+
+def extract(zip_path, staging):
+    root = unzip(zip_path, staging, EXE_IN_ZIP)
     if not os.path.isfile(os.path.join(root, "runtime", "lib.zip")):
         raise IOError("runtime\\lib.zip missing from the release archive")
     return root

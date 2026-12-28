@@ -15,7 +15,7 @@ import urllib.request
 
 from server.args import build_args, unquote
 from server.constants import NO_WINDOW
-from server.services import hardware
+from server.services import drafters, hardware
 from server.winqos import disable_throttling
 
 LOAD_LIMIT = 240      # s until a variant must have loaded
@@ -47,20 +47,22 @@ def seconds(res):
     return TURN_PROMPT / res["pp"] + TURN_ANSWER / res["tg"] if res and not res.get("error") else None
 
 
-def ladders(cfg, hw, mtp, cached, spill):
+def ladders(cfg, hw, drafts, cached, spill, base=""):
     """[(setting, [[values to try while they keep winning], ...])]; a later list is tried only if the first one
-    brought nothing. Only settings whose best value cannot be calculated."""
+    brought nothing. Only settings whose best value cannot be calculated. drafts: the DFlash draft models."""
     res = []
     if cached:
         cur = unquote(cfg.get("moe-cache-cpu-share", "")) or "0"
         res.append(("moe-cache-cpu-share", [["0.5", "0.8"]] if float(cur or 0) == 0 else [["0"], ["0.9"]]))
-    if mtp:
-        on = "draft-mtp" in unquote(cfg.get("spec-type", ""))
+    drafter = drafters.kind(cfg)
+    if drafter == "mtp":
         cur = unquote(cfg.get("spec-draft-n-max", "")) or "3"
         cur = int(cur) if cur.isdigit() else 3
-        if on:
-            down = [str(n) for n in range(cur - 1, 0, -1)][:2]
-            res.append(("spec-draft-n-max", [[str(cur + 1), str(cur + 2)]] + ([down] if down else [])))
+        down = [str(n) for n in range(cur - 1, 0, -1)][:2]
+        res.append(("spec-draft-n-max", [[str(cur + 1), str(cur + 2)]] + ([down] if down else [])))
+    draft = drafters.in_use(cfg, base, drafts)
+    if drafter == "dflash" and draft:
+        res.append(("spec-draft-n-max", [v for v in drafters.lengths(cfg, draft["block"]) if v]))
     ub = unquote(cfg.get("ubatch-size", ""))
     ub = int(ub) if ub.isdigit() else 512
     if hw["gpus"] and ub < 4096:
@@ -173,6 +175,11 @@ class SpeedTest:
         self.report("result", res)
         return res
 
+    @staticmethod
+    def _better(new, res):
+        tight = new.get("free") is not None and new["free"] < MIN_FREE_MIB
+        return bool(new["seconds"]) and not tight and new["seconds"] * WIN <= res["seconds"]
+
     def run_changes(self, current, groups):
         """Try each group on top of what was kept so far: [(kept, result before, result with it)] in the same order.
         groups: [(label, function(settings) -> settings, must be faster)]; without the last one a group is also kept
@@ -190,18 +197,31 @@ class SpeedTest:
                 best, res = cfg, new
         return out
 
-    def run(self, current, suggested, steps):
+    def run(self, current, suggested, steps, variants=lambda cfg: []):
         """(settings, result) of the fastest variant; settings is None when nothing worked.
-        steps(cfg) -> ladders for the settings that won the first round."""
-        first = self._try("Your settings", current)
-        best, res = current, first
-        if suggested != current:
-            sug = self._try("Suggested", suggested)
-            # on a tie the suggestion wins: it was chosen for quality and free VRAM too
-            if sug["seconds"] and (not first["seconds"] or sug["seconds"] <= first["seconds"] * WIN):
-                best, res = suggested, sug
+        variants(cfg) -> [(label, settings)] to try against the settings that won the first round (other drafters);
+        steps(cfg) -> ladders for the settings that won those."""
+        best, res = current, self._try("Your settings", current)
+
+        def attempt(label, cfg, good):
+            """Keep cfg if it is good. A draft model that works but loses gets a second chance with a short draft."""
+            nonlocal best, res
+            new = self._try(label, cfg)
+            short = drafters.shorter(cfg) if new["seconds"] and not good(new, res) else None
+            if short:
+                cfg, new = short, self._try(f"{label}, draft length {drafters.SHORT}", short)
+            if good(new, res):
+                best, res = cfg, new
+        if suggested != current:  # on a tie the suggestion wins: it was chosen for quality and free VRAM too
+            attempt("Suggested", suggested, lambda new, old: new["seconds"] and (
+                not old["seconds"] or new["seconds"] <= old["seconds"] * WIN))
         if not res["seconds"]:
             return None, None
+        seen = [current, suggested]
+        for label, cfg in variants(best):
+            if cfg not in seen:
+                seen.append(cfg)
+                attempt(label, cfg, self._better)
         for key, lists in steps(best):
             for values in lists:
                 won = False
@@ -213,8 +233,7 @@ class SpeedTest:
                         if not b.isdigit() or int(b) < int(v):
                             cfg["batch-size"] = str(max(2048, int(v)))
                     new = self._try(f"{key} = {v}", cfg)
-                    tight = new.get("free") is not None and new["free"] < MIN_FREE_MIB
-                    if not new["seconds"] or tight or new["seconds"] * WIN > res["seconds"]:
+                    if not self._better(new, res):
                         break
                     best, res, won = cfg, new, True
                 if won:

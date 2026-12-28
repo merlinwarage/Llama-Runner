@@ -97,6 +97,12 @@ Updating downloads the release `.zip`, checks its size and SHA-256, and swaps th
 - Old files are renamed to `*.llr-old` while the app runs and deleted on the next start.
 - Run from source: the app only reports the new release and offers the release page; update with `git pull`.
 
+## LlamaC chat client
+
+While a server runs, the header shows **💬 LlamaC** next to **🌐 WebUI**. It starts [LlamaC](https://github.com/merlinwarage/LlamaC), a native Windows chat client, from the folder of `LlamaRunner.exe`. If `llamac.exe` is not there yet, the latest release is downloaded first (size and SHA-256 checked) and unpacked into that folder. Files of Llama-Runner are not overwritten: LlamaC's file of the same name is saved with `_LLAMAC` added (`README_LLAMAC.md`). Its chats and settings are in `data/`, and an existing `data/` is kept. LlamaC updates itself afterwards.
+
+**WebUI** is shown while the selected model's server runs, **LlamaC** while any server runs.
+
 ## Building from source
 
 ### Requirements
@@ -191,15 +197,16 @@ Think twice before you put sampling values (`temp`, `top-k`, `top-p`, `min-p`) i
   A larger context that you set for the model yourself is kept when it fits, except for *Chat*.
 - **Models larger than the VRAM**: dense models get a moderate context and leave the layer placement to `fit`. MoE models use llama.cpp's MoE cache (`moe-cache-fit`): the experts stay in RAM and the busiest ones are cached in VRAM.
 - **MTP**: models that contain their own draft layers get speculative decoding (`spec-type = draft-mtp`).
+- **DFlash / DFlash2**: draft models on your PC are found and the largest one that fits in VRAM together with the model and enough context is suggested. The file name must contain `dflash` (or `dflash2`) and the name of the model, for example `Qwen3-8B-DFlash-Q8_0.gguf`. The file can be in the folder of the model, or in a neighbouring one (`publisher\model\` layout) if the whole model name matches. The file header decides the type and whether the draft fits the model. For *Chat* a draft may cost some context (not below 16k), for the other uses it may not. A draft anywhere else works too: set `spec-draft-model` yourself. The VRAM of the draft is an estimate, because `llama-fit-params` cannot measure it.
 - **Your llama-server build decides**: options that a build does not know are not suggested for it.
-- **What it sets**: context, KV cache type, micro-batch, threads, projector offload, load mode, MoE cache and MTP. Manual placement (`cpu-moe`, `override-tensor`, ...) is only removed when everything fits in VRAM.
+- **What it sets**: context, KV cache type, micro-batch, threads, projector offload, load mode, MoE cache, and MTP or DFlash. Manual placement (`cpu-moe`, `override-tensor`, ...) is only removed when everything fits in VRAM.
 - **Sampling values** (temperature, top-k, ...) come only from the model file, if its author put recommended values there. They are suggested when your settings differ from them. If you set your own value for this model, the suggestion is not ticked. Without recommended values nothing is suggested.
 - **Nothing is saved automatically**: every suggestion shows the old value and the reason, and can be unticked. **Fill in settings** only fills in the form; `Ctrl+S` saves it, **Revert** undoes it.
 - **Save as copy** writes the ticked settings to a new model entry (`<name>-auto`) right away and leaves the original as it is, so you can compare both.
 
 Stop running servers first: their VRAM counts as used.
 
-**⏱ Test speed…** (optional) measures instead of calculating. It starts the real `llama-server` with your settings and the suggested ones, then changes one setting at a time (MoE cache CPU share, MTP draft length, micro-batch, CPU threads) and keeps a change only if it is at least 5% faster and leaves some VRAM free. Variants are ranked by the time for one typical answer (2000 prompt tokens, 400 generated). Large models take several minutes, because every run loads the model again. **Stop** ends the test and its server at once.
+**⏱ Test speed…** (optional) measures instead of calculating. It starts the real `llama-server` with your settings and the suggested ones, compares the drafters the model can use (none, MTP, up to three DFlash files), then changes one setting at a time (MoE cache CPU share, draft length, micro-batch, CPU threads) and keeps a change only if it is at least 5% faster and leaves some VRAM free. A DFlash draft that loses is tried again with draft length 2, because small drafts often pay off only when they guess a few tokens. If no draft fits next to the model, only the smallest is tried, if possible with a smaller KV cache type or less context so that it fits. Variants are ranked by the time for one typical answer (2000 prompt tokens, 400 generated). Large models take several minutes, because every run loads the model again. **Stop** ends the test and its server at once.
 
 ## AI review
 

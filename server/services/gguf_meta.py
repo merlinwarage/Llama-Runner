@@ -11,10 +11,11 @@ _STR, _ARR = 8, 9
 SAMPLING = {"temp": "temp", "top_k": "top-k", "top_p": "top-p", "min_p": "min-p", "penalty_repeat": "repeat-penalty",
             "penalty_last_n": "repeat-last-n", "xtc_probability": "xtc-probability", "xtc_threshold": "xtc-threshold"}
 MAX_STR = 1 << 26  # a longer string means a damaged header
+PER_LAYER = 1024    # number arrays up to this length are read: one value per layer
 
 
 def read_meta(path):
-    """{key: value} of the whole header; arrays are skipped. ValueError when not a GGUF file."""
+    """{key: value} of the whole header; long arrays and arrays of text are None. ValueError when not a GGUF file."""
     with open(path, "rb") as f:
         def num(fmt):
             raw = f.read(struct.calcsize(fmt))
@@ -39,6 +40,8 @@ def read_meta(path):
                     raise ValueError(f"unknown GGUF value type {t}")
                 return num(_FMT[t])
             sub, n = num("<I"), num("<Q")
+            if sub in _FMT and n <= PER_LAYER:
+                return [num(_FMT[sub]) for _ in range(n)]
             if sub in _FMT:
                 f.seek(n * struct.calcsize(_FMT[sub]), 1)
             else:
@@ -57,7 +60,7 @@ def read_meta(path):
         return meta
 
 
-NO_INFO = {"arch": "", "train_ctx": 0, "moe": False, "mtp": False, "layers": 0, "sampling": {}}
+NO_INFO = {"arch": "", "train_ctx": 0, "moe": False, "mtp": False, "layers": 0, "width": 0, "sampling": {}}
 
 
 def _sampling(meta):
@@ -76,7 +79,8 @@ def model_info(path):
     arch = meta.get("general.architecture") or ""
     return {"arch": arch, "train_ctx": meta.get(f"{arch}.context_length") or 0,
             "moe": bool(meta.get(f"{arch}.expert_count")), "mtp": bool(meta.get(f"{arch}.nextn_predict_layers")),
-            "layers": meta.get(f"{arch}.block_count") or 0, "sampling": _sampling(meta)}
+            "layers": meta.get(f"{arch}.block_count") or 0,
+            "width": meta.get(f"{arch}.embedding_length") or 0, "sampling": _sampling(meta)}
 
 
 def missing_shards(path):

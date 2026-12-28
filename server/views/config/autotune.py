@@ -1,5 +1,6 @@
 """Config tab: Auto-configure dialog (hardware check -> suggested settings -> optional speed test -> form).
 Planning: services/autotune.py, measuring: services/speedtest.py"""
+import os
 import queue
 import re
 import threading
@@ -7,9 +8,10 @@ import time
 import tkinter as tk
 from tkinter import messagebox
 
-from server.constants import GLOBAL
+from server.constants import GLOBAL, PATH_KEYS
 from server.ini_doc import parse_kv
-from server.services.autotune import USES, TuneError, analyse
+from server.services.autotune import MTP, USES, TuneError, analyse
+from server.services import drafters
 from server.services.speedtest import SpeedTest, Stopped, ladders
 from server.widgets.dialogs import _place
 
@@ -51,6 +53,11 @@ class AutotuneMixin:
         self._after_structure(new)
         self.flash(f"Saved as [{new}]" + (f" with your unsaved edits; [{name}] is unchanged" if edited else ""))
         return True
+
+
+def _short(key, value):
+    """A value as shown in the dialogs: files without their folder."""
+    return os.path.basename(value.replace("\\", "/")) if key in PATH_KEYS else value
 
 
 class TuneDialog:
@@ -110,9 +117,9 @@ class TuneDialog:
             tk.Checkbutton(self.table, text=r[0], variable=var, bg=T["bg"], fg=T["text"], selectcolor=T["panel2"],
                            activebackground=T["bg"], activeforeground=T["text"], font=F["ui"], bd=0,
                            highlightthickness=0, cursor="hand2", anchor="w").grid(row=i, column=0, sticky="w", padx=(0, 18))
-            now = r[1] if len(r[1]) <= 32 else r[1][:31] + "\u2026"
+            now, new = (v if len(v) <= 32 else v[:31] + "\u2026" for v in (_short(r[0], r[1]), _short(r[0], r[2])))
             self._label(self.table, now, "muted").grid(row=i, column=1, sticky="w", padx=(0, 18))
-            self._label(self.table, r[2] or "(remove)", "ok", "bold").grid(row=i, column=2, sticky="w", padx=(0, 18))
+            self._label(self.table, new or "(remove)", "ok", "bold").grid(row=i, column=2, sticky="w", padx=(0, 18))
             self._label(self.table, r[3], wraplength=430).grid(row=i, column=3, sticky="w")
             self.ticks.append((var, r))
         for j, n in enumerate(notes, len(rows) + 1):
@@ -152,7 +159,7 @@ class TuneDialog:
         self.ok.pack_forget()
         self.copy.pack_forget()
         self.cancel.config(text="Stop")
-        self._label(self.body, "Testing the speed with the real llama-server. Usually 4 to 10 runs; each one loads the "
+        self._label(self.body, "Testing the speed with the real llama-server. Usually 4 to 12 runs; each one loads the "
                                "model again, so large models take several minutes. Best not to use the PC meanwhile.",
                     "muted", wraplength=760).pack(anchor="w")
         self.table = tk.Frame(self.body, bg=self.T["bg"])
@@ -298,11 +305,18 @@ class AutotuneDialog(TuneDialog):
         # sampling is not a matter of speed: both sides get the ticked values, so they are kept whichever wins
         self.sampling = [r for r in rows if r[0] in self.res["info"]["sampling"]]
         current, suggested = self._with(self.sampling, self.merged), self._with(rows, self.merged)
-        hw, mtp = self.res["hw"], self.res["mtp"]
+        hw, drafts, mtp = self.res["hw"], choice["tests"], MTP if self.res["mtp"] else None
+        base = self.p.base_dir()
         cached, spill = bool(choice.get("cache")), choice["spill"] > 0
         self.run_btn.pack_forget()
+
+        def others(cfg):
+            return [(label, self._with([(k, "", v, "") for k, v in keys.items()], cfg))
+                    for label, keys in drafters.variants(
+                        cfg, self.glob, mtp, drafts, base, choice["tests_room"])]
         self._begin_test(self.exe, hw, lambda test: test.run(current, suggested,
-                                                             lambda c: ladders(c, hw, mtp, cached, spill)))
+                                                             lambda c: ladders(c, hw, self.res["drafts"], cached, spill,
+                                                                               base), others))
 
     def _test_done(self, kind, data):
         self.test = None
@@ -325,7 +339,7 @@ class AutotuneDialog(TuneDialog):
             self.status.config(text="Your settings are already the fastest of these.", fg=self.T["ok"])
             return
         same = {r[0] for r in self.sampling}
-        say = lambda part: ", ".join(f"{k} = {n}" if n else f"{k} removed" for k, _o, n, _w in part) or "none"
+        say = lambda part: ", ".join(f"{k} = {_short(k, n)}" if n else f"{k} removed" for k, _o, n, _w in part) or "none"
         text = f"Fastest: {res['label']}{gain}.  Changes: " + say([r for r in rows if r[0] not in same])
         if same:
             text += ".  Recommended in the model file, not tested for speed: " + say([r for r in rows if r[0] in same])

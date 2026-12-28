@@ -14,6 +14,7 @@ from server.views.graph import GraphMixin
 from server.views.sidebar import SidebarMixin
 from server.views.settings import SettingsMixin
 from server.views.app_update import AppUpdateMixin
+from server.views.llamac import LlamacMixin
 from server.views.config.general import ConfigGeneralMixin
 from server.views.config.advanced import ConfigAdvancedMixin
 from server.views.config.form import ConfigFormMixin
@@ -34,6 +35,7 @@ class ServerPanel(
     SidebarMixin,
     SettingsMixin,
     AppUpdateMixin,
+    LlamacMixin,
     ConfigGeneralMixin,
     ConfigAdvancedMixin,
     ConfigFormMixin,

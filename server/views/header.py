@@ -31,6 +31,7 @@ class HeaderMixin:
 
     def _set_chip(self):
         T = self.T
+        self._sync_client_buttons()
         r = self.runners.get(self.selected)
         if self.selected == GLOBAL or not self.selected:
             self.chip.config(text="\u25CF Defaults", bg=T["panel2"], fg=T["muted"])

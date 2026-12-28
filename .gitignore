@@ -10,3 +10,10 @@ CLAUDE.md
 config/runtime/
 config/workflows.json
 release.bat
+# LlamaC, unpacked here by the LlamaC button when run from source (data/ holds chats)
+/llamac.exe
+/kanban.exe
+/KANBAN.md
+/README_LLAMAC.md
+/data/
+/project-root/

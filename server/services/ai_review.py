@@ -13,7 +13,7 @@ import urllib.request
 
 from server.args import browse_host, join_base, unquote
 from server.constants import BOOL_FLAGS, FALSE, NEGATABLE, PATH_KEYS, TRUE
-from server.services import hardware
+from server.services import drafters, hardware
 from server.services.autotune import MTP_WORK_MIB, PROJ_WORK_MIB, Prober, TuneError, features, fit_tool, help_text, _gb, _mib
 from server.services.gguf_meta import NO_INFO, model_info
 from server.views.config.spec import ADV_GROUPS, INT_KEYS, KV_TYPES, LOAD_MODES, ROWS
@@ -134,6 +134,9 @@ def _memory(exe, base, merged, info, hw, proj, probes):
     except (TuneError, OSError, ValueError):
         return None
     need += proj + PROJ_WORK_MIB if proj and not on("no-mmproj-offload") else 0
+    draft = drafters.configured(merged, base) if drafters.kind(merged) != "none" else None
+    if draft:
+        return need + drafters.need_mib(draft, ctx, merged, int(ub) if ub.isdigit() else 512)
     return need + (MTP_WORK_MIB if "draft-mtp" in unquote(merged.get("spec-type", "")) else 0)
 
 

@@ -33,7 +33,7 @@ class ShellMixin:
         self.btn_start = self.Btn(right, "\u25B6 Start  F5", self.toggle_start, T["accent_bg"], "#388bfd", fg="white", font=F["bold"])
         self.btn_start.pack(side="left", padx=3)
         self.Btn(right, "\u25A0 Stop", self.stop, T["panel2"], "#3b1d1f", fg=T["err"], font=F["bold"]).pack(side="left", padx=3)
-        self.Btn(right, "\U0001F310 WebUI", self.open_webui, T["panel2"], T["hover"], font=F["bold"]).pack(side="left", padx=3)
+        self._build_client_buttons(right)  # WebUI, LlamaC: packed only while a server runs
 
         tabs = tk.Frame(self, bg=T["bg"])
         tabs.grid(row=1, column=0, sticky="ew", padx=18, pady=(0, 8))
