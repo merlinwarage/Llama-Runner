@@ -1,64 +1,42 @@
-"""Settings view: form, save, reset (split from bench_panel.py)"""
+"""Settings tab (paths, log detail) and the settings behind all forms: every change is checked and saved by itself."""
 import os
 import tkinter as tk
-from datetime import datetime
-from tkinter import filedialog
-from tkinter import messagebox
-from tkinter import ttk
+from tkinter import filedialog, messagebox
 
 from bench.models_ini import resolve_path
-from bench.settings_store import default_cfg, norm, save_settings, validate
-from bench.views.settings_spec import GROUPS
+from bench.settings_store import save_settings, validate
 
 
 class SettingsMixin:
-    """Settings view: form, save, reset."""
+    """Settings tab and autosave."""
+    PATHS = (("bench_exe", "llama-bench executable", "file"), ("output_dir", "Report folder (one Markdown file per run)", "dir"))
+
+    def _init_vars(self):
+        for sec, kv in self.cfg.items():
+            for key, v in kv.items():
+                self.vars[(sec, key)] = var = tk.StringVar(value=v)
+                var.trace_add("write", self._changed)
+
     def _build_settings(self):
         T, F = self.T, self.F
         page = tk.Frame(self, bg=T["bg"])
-        page.grid_rowconfigure(0, weight=1)
         page.grid_columnconfigure(0, weight=1)
-        wrap = tk.Frame(page, bg=T["term"], highlightthickness=1, highlightbackground=T["border"])
-        wrap.grid(row=0, column=0, sticky="nsew", padx=18)
-        wrap.grid_rowconfigure(0, weight=1)
-        wrap.grid_columnconfigure(0, weight=1)
-        self.set_canvas = tk.Canvas(wrap, bg=T["term"], highlightthickness=0, bd=0)
-        sb = ttk.Scrollbar(wrap, orient="vertical", command=self.set_canvas.yview)
-        self.set_canvas.config(yscrollcommand=sb.set)
-        self.set_canvas.grid(row=0, column=0, sticky="nsew")
-        sb.grid(row=0, column=1, sticky="ns")
-        form = tk.Frame(self.set_canvas, bg=T["term"])
-        win = self.set_canvas.create_window((0, 0), window=form, anchor="nw")
-        form.bind("<Configure>", lambda e: self.set_canvas.configure(scrollregion=self.set_canvas.bbox("all")))
-        self.set_canvas.bind("<Configure>", lambda e: self.set_canvas.itemconfig(win, width=e.width))
-        self.set_canvas.bind_all("<MouseWheel>", self._wheel, add="+")
-        form.grid_columnconfigure(1, weight=1)
-
-        r = 0
-        for title, fields in GROUPS:
-            tk.Label(form, text=title, bg=T["term"], fg=T["accent"], font=F["bold"], anchor="w").grid(
-                row=r, column=0, columnspan=4, sticky="w", padx=14, pady=(14, 4))
-            r += 1
-            for sec, key, default, label, hint, kind in fields:
-                var = tk.StringVar(value=self.cfg[sec].get(key, default))
-                self.vars[(sec, key)] = var
-                tk.Label(form, text=label, bg=T["term"], fg=T["text"], font=F["ui"], anchor="w").grid(
-                    row=r, column=0, sticky="w", padx=(14, 10), pady=3)
-                self._entry(form, var).grid(row=r, column=1, sticky="ew", pady=3, ipady=3)
-                if kind in ("file", "dir"):
-                    self.Btn(form, "\u2026", lambda v=var, k=kind: self._browse(v, k), T["panel2"], T["hover"],
-                             font=F["ui"]).grid(row=r, column=2, padx=(6, 0), pady=3)
-                tk.Label(form, text=hint, bg=T["term"], fg=T["muted"], font=F["small"], anchor="w").grid(
-                    row=r, column=3, sticky="w", padx=10)
-                r += 1
-        tk.Frame(form, bg=T["term"], height=10).grid(row=r)
-
-        bar = tk.Frame(page, bg=T["bg"])
-        bar.grid(row=1, column=0, sticky="ew", padx=18, pady=12)
-        self.Btn(bar, "\U0001F4BE Save to settings.ini", self.save, T["accent_bg"], "#388bfd", fg="white", font=F["bold"]).pack(side="left")
-        self.Btn(bar, "Reset to defaults", self.reset, T["panel2"], T["hover"], font=F["bold"]).pack(side="left", padx=8)
-        self.save_lbl = tk.Label(bar, text=self.settings_path, bg=T["bg"], fg=T["muted"], font=F["small"])
-        self.save_lbl.pack(side="left", padx=10)
+        box = tk.Frame(page, bg=T["panel"], highlightthickness=1, highlightbackground=T["border"])
+        box.grid(row=0, column=0, sticky="ew", padx=18)
+        for key, label, kind in self.PATHS:
+            var = self.vars[("paths", key)]
+            tk.Label(box, text=label, bg=T["panel"], fg=T["muted"], font=F["small"], anchor="w").pack(fill="x", padx=12, pady=(10, 0))
+            line = tk.Frame(box, bg=T["panel"])
+            line.pack(fill="x", padx=12)
+            self._entry(line, var).pack(side="left", fill="x", expand=True, ipady=4)
+            self.Btn(line, "\u2026", lambda v=var, k=kind: self._browse(v, k), T["panel2"], T["hover"], font=F["ui"],
+                     padx=10, pady=3).pack(side="left", padx=(6, 0))
+        tk.Checkbutton(box, text="Show llama-bench diagnostics in the log while it runs (always shown after a failure)",
+                       variable=self.vars[("bench", "show-diagnostics")], onvalue="1", offvalue="0", bg=T["panel"], fg=T["text"],
+                       selectcolor=T["panel2"], activebackground=T["panel"], activeforeground=T["text"], font=F["ui"], bd=0,
+                       highlightthickness=0, cursor="hand2", anchor="w").pack(fill="x", padx=8, pady=12)
+        self.save_lbl = tk.Label(page, text="", bg=T["bg"], fg=T["muted"], font=F["small"], anchor="w", justify="left")
+        self.save_lbl.grid(row=1, column=0, sticky="ew", padx=18, pady=10)
         return page
 
     def _browse(self, var, kind):
@@ -70,40 +48,40 @@ class SettingsMixin:
         if p:
             var.set(os.path.normpath(p))
 
-    def _collect(self):
-        cfg = {s: dict(kv) for s, kv in self.cfg.items()}
-        for (sec, key), var in self.vars.items():
-            cfg[sec][key] = var.get().strip()
-        return cfg
+    def bench_exe(self):
+        return resolve_path(self.cfg["paths"]["bench_exe"], self.app_dir)
 
-    def save(self):
-        cfg = self._collect()
-        errs = validate(cfg)
-        if errs:
-            messagebox.showerror("Invalid settings", "\n".join(errs))
-            return
-        for sec in ("bench", "sweeps"):
-            for k, v in cfg[sec].items():
-                if k not in ("extra-args", "show-diagnostics"):
-                    cfg[sec][k] = norm(v)
-        old_ini = self.cfg["paths"]["models_ini"]
-        self.cfg = cfg
+    def _changed(self, *_a):
+        """Any field changed: collect and check once typing pauses."""
+        if self._apply_job:
+            self.after_cancel(self._apply_job)
+        self._apply_job = self.after(250, self._apply)
+
+    def _apply(self):
+        if self._apply_job:
+            self.after_cancel(self._apply_job)
+        self._apply_job = None
+        for (sec, key), var in self.vars.items():
+            self.cfg[sec][key] = var.get().strip()
+        self.errors = validate(self.cfg)
+        if not self.errors and self.cfg != self.saved:
+            try:
+                save_settings(self.settings_path, self.cfg)
+                self.saved = {s: dict(kv) for s, kv in self.cfg.items()}
+                self._save_status()
+            except OSError as e:
+                self._save_status(str(e))
+        self._refresh_tests()
+        self._refresh_note()
+
+    def _save_status(self, error=""):
+        self.save_lbl.config(text=f"Not saved: {error}" if error else f"Changes are saved automatically to {self.settings_path}",
+                             fg=self.T["err"] if error else self.T["muted"])
+
+    def open_reports(self):
+        d = resolve_path(self.cfg["paths"]["output_dir"], self.app_dir)
         try:
-            # only bench-owned sections: [state] is shared with the server panel and written
-            # key-by-key, so re-writing this stale startup copy would clobber its updates
-            save_settings(self.settings_path, {s: cfg[s] for s in ("paths", "bench", "sweeps") if s in cfg})
-            self.save_lbl.config(text=f"Saved {datetime.now():%H:%M:%S} \u00B7 {self.settings_path}", fg=self.T["ok"])
+            os.makedirs(d, exist_ok=True)
+            os.startfile(d)
         except OSError as e:
-            messagebox.showerror("Save failed", str(e))
-            return
-        for (sec, key), var in self.vars.items():
-            var.set(cfg[sec][key])
-        if cfg["paths"]["models_ini"] != old_ini:
-            self.reload_models()
-        self._refresh_preview()
-
-    def reset(self):
-        d = default_cfg()
-        for (sec, key), var in self.vars.items():
-            var.set(d[sec][key])
-        self.save_lbl.config(text="Defaults loaded - press Save to keep them", fg=self.T["warn"])
+            messagebox.showerror("Cannot open the report folder", str(e))

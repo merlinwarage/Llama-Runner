@@ -1,18 +1,19 @@
-"""settings_store (split from bench_panel.py)"""
+"""[paths] / [bench] / [sweeps] in settings.ini (file shared with the server panel) and their validation."""
 import configparser
 import os
 import re
 import shlex
 
-from bench.constants import FA_OK, NUM_LIST
-from bench.views.settings_spec import GROUPS
+from bench.constants import CUSTOM_KEYS, FA_OK, NUM_LIST, PARAMS, TEST, TESTS, TYPE_LIST
 
 
 def default_cfg():
-    cfg = {}
-    for _, fields in GROUPS:
-        for sec, key, default, *_ in fields:
-            cfg.setdefault(sec, {})[key] = default
+    # models_ini is not here: the server panel owns it
+    cfg = {"paths": {"bench_exe": "llama-bench.exe", "output_dir": "bench-results"},
+           "bench": {p.key: p.default for p in PARAMS},
+           "sweeps": {key: default for t in TESTS for key, _label, default, _sugg in t.lists}}
+    cfg["bench"].update({"extra-args": "", "show-diagnostics": "0", "tests": "baseline"})
+    cfg["sweeps"]["custom-key"] = "n-gpu-layers"
     return cfg
 
 def load_settings(path):
@@ -29,9 +30,8 @@ def load_settings(path):
                 for key in cfg[sec]:
                     if cp.has_option(sec, key):
                         cfg[sec][key] = cp.get(sec, key).strip()
-        if cp.has_section("state"):
-            cfg["state"] = dict(cp.items("state"))
-    cfg.setdefault("state", {})
+    if cfg["sweeps"]["custom-key"] not in CUSTOM_KEYS:
+        cfg["sweeps"]["custom-key"] = "n-gpu-layers"
     return cfg
 
 def save_settings(path, cfg):
@@ -64,25 +64,53 @@ def split_extra(extra):
 def norm(v):
     return re.sub(r"\s+", "", v or "")
 
+def split_list(v):
+    return [x for x in norm(v).split(",") if x]
+
+def enabled_tests(cfg):
+    """Ticked tests, in catalogue order."""
+    on = set(split_list(cfg["bench"].get("tests")))
+    return [t.key for t in TESTS if t.key in on]
+
+def check_value(key, v):
+    """Error text for a value list of the bench parameter `key`, or '' when it is fine (blank is fine)."""
+    v = norm(v)
+    if not v:
+        return ""
+    if key == "repeats":
+        return "" if re.match(r"^[1-9]\d*$", v) else "one whole number, 1 or more"
+    if key == "fa":
+        return "" if all(t.lower() in FA_OK for t in v.split(",")) else "use on, off or auto"
+    if key.startswith("cache-type"):
+        return "" if TYPE_LIST.match(v) else "use types like q8_0,f16"
+    return "" if NUM_LIST.match(v) else "whole numbers, comma separated"
+
+def check_sweep(key, v, custom_key=""):
+    """Same for a sweep list in [sweeps]."""
+    v = norm(v)
+    if not v:
+        return ""
+    if key == "kv":
+        ok = all(re.match(r"^[A-Za-z0-9_]+:[A-Za-z0-9_]+$", p) for p in v.split(","))
+        return "" if ok else "use pairs like q8_0:q4_0"
+    if key == "custom-values":
+        return check_value(custom_key, v)
+    return "" if NUM_LIST.match(v) else "whole numbers only"
+
 def validate(cfg):
-    errs, b, s = [], cfg["bench"], cfg["sweeps"]
-    for key in ("threads", "n-gpu-layers", "n-cpu-moe", "batch-size", "ubatch-size", "n-prompt", "n-gen", "repeats"):
-        v = norm(b.get(key))
-        if v and not NUM_LIST.match(v):
-            errs.append(f"{key}: use whole numbers, comma separated (got '{b.get(key)}')")
-    v = norm(b.get("fa"))
-    if v and any(t.lower() not in FA_OK for t in v.split(",")):
-        errs.append("fa: allowed values are on, off, 0, 1, auto")
-    for key in ("batch", "ubatch", "threads", "moe"):
-        v = norm(s.get(key))
-        if v and not NUM_LIST.match(v):
-            errs.append(f"sweep {key}: whole numbers, comma separated")
-    kv = norm(s.get("kv"))
-    if kv and any(p.count(":") != 1 or not all(re.match(r"^[A-Za-z0-9_]+$", x) for x in p.split(":"))
-                  for p in kv.split(",")):
-        errs.append("sweep kv: use K:V pairs like q8_0:q4_0,q4_0:q4_0")
+    """{(section, key): error text}; empty = valid. Lists of unticked tests are not used, so they are not checked."""
+    errs = {}
+    for p in PARAMS:
+        e = check_value(p.key, cfg["bench"].get(p.key))
+        if e:
+            errs[("bench", p.key)] = e
+    for name in enabled_tests(cfg):
+        for key, *_ in TEST[name].lists:
+            e = check_sweep(key, cfg["sweeps"].get(key), cfg["sweeps"].get("custom-key", ""))
+            if e:
+                errs[("sweeps", key)] = e
     try:
-        split_extra(b.get("extra-args", ""))
+        split_extra(cfg["bench"].get("extra-args", ""))
     except ValueError as e:
-        errs.append(f"extra-args: {e}")
+        errs[("bench", "extra-args")] = str(e).lower()
     return errs

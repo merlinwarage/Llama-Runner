@@ -144,8 +144,8 @@ class App(tk.Tk):
         for o in ("Vertical", "Horizontal"):
             st.configure(f"{o}.TScrollbar", background=T["panel2"], troughcolor=T["term"], bordercolor=T["term"],
                          arrowcolor=T["muted"], lightcolor=T["panel2"], darkcolor=T["panel2"], gripcount=0, relief="flat")
+            st.map(f"{o}.TScrollbar", background=[("disabled", T["panel2"]), ("active", T["border"])])
         st.configure("Vertical.TScrollbar", width=10)
-        st.map("Vertical.TScrollbar", background=[("active", T["border"])])
         st.configure("TCombobox", fieldbackground=T["panel"], background=T["panel2"], foreground=T["text"],
                      arrowcolor=T["muted"], bordercolor=T["border"], lightcolor=T["panel"], darkcolor=T["panel"],
                      insertcolor=T["text"], selectbackground=T["panel"], selectforeground=T["text"])
@@ -168,20 +168,28 @@ class App(tk.Tk):
         head.pack(fill="x", padx=16, pady=(18, 4))
         tk.Label(head, text="\u26A1 Llama-Runner", bg=T["side"], fg=T["text"], font=self.f_title).pack(side="left")
 
+        switch = tk.Frame(side, bg=T["panel"], highlightthickness=1, highlightbackground=T["border"])
+        switch.pack(fill="x", padx=14, pady=(8, 0))
+        self.mode_btns = {}
+        for i, (name, text, cmd) in enumerate((("servers", "Servers", self.show_servers), ("bench", "Benchmark", self.show_bench))):
+            switch.grid_columnconfigure(i, weight=1, uniform="m")
+            self.mode_btns[name] = HoverButton(switch, text, cmd, T["panel"], T["hover"], font=self.f_bold, pady=5)
+            self.mode_btns[name].grid(row=0, column=i, sticky="ew", padx=2, pady=2)
+
         fonts = dict(ui=self.f_ui, bold=self.f_bold, small=self.f_small, small_b=(UI, 8, "bold"),
                      mono=self.f_mono, mono_s=(MONO, 9), h=(UI, 13, "bold"))
-        self.bench = BenchPanel(self, T, HoverButton, fonts, APP_DIR)
-        self.srv = ServerPanel(self, T, HoverButton, fonts, APP_DIR, on_ini_changed=self.sync_bench, on_activate=self.show_servers,
-                               app_version=VERSION)
+        self.srv = ServerPanel(self, T, HoverButton, fonts, APP_DIR, on_ini_changed=self.sync_bench, on_activate=self.sync_bench,
+                               app_version=VERSION, on_show=self.show_servers, on_bench=self.show_bench)
+        self.bench = BenchPanel(self, T, HoverButton, fonts, APP_DIR, servers_running=self.srv.running_count)
         self.srv.grid(row=0, column=1, sticky="nsew")
         self.bench.grid(row=0, column=1, sticky="nsew")
         self.bench.grid_remove()
+        self._paint_mode()
 
         foot = tk.Frame(side, bg=T["side"])
         foot.pack(fill="x", padx=14, pady=12, side="bottom")
-        HoverButton(foot, "\uFF0B New from GGUF\u2026", self.srv.new_from_gguf, T["accent_bg"], "#388bfd", fg="white",
+        HoverButton(foot, "\uFF0B New from GGUF\u2026", self.new_model, T["accent_bg"], "#388bfd", fg="white",
                     font=self.f_bold, anchor="w").pack(fill="x", pady=(0, 6))
-        HoverButton(foot, "\U0001F9EA Benchmark", self.show_bench, T["panel"], T["hover"], font=self.f_ui, anchor="w").pack(fill="x", pady=(0, 6))
         HoverButton(foot, "\u21BB Reload models.ini  Ctrl+R", self.reload, T["panel"], T["hover"], font=self.f_ui, anchor="w").pack(fill="x")
         self.srv.build_sidebar(side)
         hf_btn = HoverButton(head, "⌕ HF", self.srv.open_hf_search, T["panel"], T["hover"], font=(UI, 9, "bold"),
@@ -192,25 +200,27 @@ class App(tk.Tk):
         self.srv.attach_app_update_button(au_btn)  # shown only while a newer release is known
 
     def _bind_keys(self):
-        def srv(fn):
+        def srv(fn, bench=None):
+            """Shortcut of the visible panel: fn for the servers, bench (if any) for the benchmark."""
             def h(e=None):
-                if self.srv.winfo_ismapped():
-                    fn()
+                f = fn if self.srv.winfo_ismapped() else bench
+                if f:
+                    f()
                     return "break"
             return h
         b = self.bind
-        b("<F5>", srv(self.srv.toggle_start))
-        b("<Shift-F5>", srv(self.srv.stop))
+        b("<F5>", srv(self.srv.toggle_start, self.bench.start))
+        b("<Shift-F5>", srv(self.srv.stop, self.bench.stop))
         b("<F6>", srv(self.srv.open_webui))
         for k in ("<Control-s>", "<Control-S>"):
             b(k, srv(self.srv.save))
         b("<Control-r>", lambda e: self.reload())
-        b("<Control-f>", lambda e: (self.show_servers(), self.srv.focus_filter(), "break")[-1])
-        b("<Control-l>", srv(self.srv.clear_log))
+        b("<Control-f>", lambda e: (self.srv.focus_filter(), "break")[-1])
+        b("<Control-l>", srv(self.srv.clear_log, self.bench.clear))
         b("<Control-N>", srv(self.srv.new_from_gguf))
         b("<Control-D>", srv(self.srv.duplicate))
-        for i, n in enumerate(("console", "config", "settings"), 1):
-            b(f"<Control-Key-{i}>", srv(lambda n=n: self.srv.show_tab(n)))
+        for i, (n, bn) in enumerate((("console", "tests"), ("config", "results"), ("settings", "log"), (None, "settings")), 1):
+            b(f"<Control-Key-{i}>", srv(n and (lambda n=n: self.srv.show_tab(n)), lambda n=bn: self.bench.show_tab(n)))
         b("<FocusIn>", self._focus_in)
 
     def _focus_in(self, e):
@@ -218,37 +228,42 @@ class App(tk.Tk):
             self.srv.check_external()
 
     def reload(self):
-        self.show_servers()
         if self.srv.dirty and not messagebox.askyesno("Unsaved changes", "Discard unsaved changes and reload models.ini?"):
             return
         self.srv.reload_ini()
+        self.sync_bench()
         added, _err = self.srv.scan_models_path()
         if added:
             self.srv.flash(f"Reloaded \u00B7 added {added} model(s) from folder")
 
-    def sync_bench(self, path):
-        try:
-            same = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
-            cur = self.bench.cfg["paths"]["models_ini"]
-            if cur and same(os.path.join(APP_DIR, os.path.expandvars(cur.strip('"'))), path):
-                return  # same file: keep the stored (possibly relative) path
-            self.bench.cfg["paths"]["models_ini"] = path
-            self.bench.vars[("paths", "models_ini")].set(path)
-        except Exception:
-            pass
+    def sync_bench(self, _path=None):
+        """models.ini or the selection changed: a visible benchmark view follows (a hidden one is refreshed when shown).
+        A click in the model list keeps the current view: both work on the selected model."""
+        if self.bench.winfo_manager():
+            self.bench.set_model(None if self.srv.selected == "*" else self.srv.selected, self.srv.ini_path)
+
+    def new_model(self):
+        self.show_servers()  # the new model is configured there
+        self.srv.new_from_gguf()
+
+    def _paint_mode(self):
+        for name, on in (("servers", self.srv.winfo_manager()), ("bench", self.bench.winfo_manager())):
+            b = self.mode_btns[name]
+            b._bg, b._hover = (T["accent_bg"],) * 2 if on else (T["panel"], T["hover"])
+            b.config(bg=b._bg, fg="white" if on else T["muted"])
 
     def show_bench(self):
-        self.srv.grid_remove()
-        self.bench.reload_models()
-        self.bench.grid()
-        self.srv.deselect_visual()
+        if not self.bench.winfo_manager():
+            self.srv.grid_remove()
+            self.bench.grid()
+            self._paint_mode()
+            self.sync_bench()
 
     def show_servers(self):
-        if self.bench.winfo_ismapped():
+        if not self.srv.winfo_manager():
             self.bench.grid_remove()
             self.srv.grid()
-            self.srv.sync_ini_from_settings()
-            self.srv.select_visual()
+            self._paint_mode()
 
     def report_callback_exception(self, exc, val, tb):
         msg = "".join(traceback.format_exception(exc, val, tb))

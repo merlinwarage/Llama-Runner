@@ -10,7 +10,6 @@ from tkinter import messagebox
 from server.args import join_base
 from server.constants import GLOBAL
 from server.ini_doc import IniDoc
-from server.settings_store import load_srv_settings
 
 MODEL_EXTS = {".gguf", ".safetensors", ".safetensor"}
 IGNORE_TOKEN_RE = re.compile(r"(?:^|[^a-z0-9])(?:mtp\d*|dflash\d*|mmproj)(?:[^a-z0-9]|$)", re.I)
@@ -100,14 +99,6 @@ class IniStoreMixin:
         if m != self.ini_mtime:
             self.reload_ini()
             self.flash("models.ini changed on disk - reloaded")
-
-    def sync_ini_from_settings(self):
-        s = load_srv_settings(self.settings_path)
-        if s["models_ini"] != self.s["models_ini"] and not self.dirty:
-            self.s["models_ini"] = s["models_ini"]
-            self.svars["models_ini"].set(s["models_ini"])
-            self.reload_ini()
-            self.scan_models_path()
 
     def scan_models_path(self):
         """Scan configured models_path recursively and add missing models into models.ini."""

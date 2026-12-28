@@ -41,7 +41,7 @@ It is a single small Tkinter app with no third-party runtime dependencies.
 | **MCP support**               | Global `--mcp-servers-config` path and "Use MCP" switch, with a per-model override (`default` / `on` / `off`).                                                                                                                                                                                                                               |
 | **llama.cpp auto-update**     | On first run (if no `.llama_cpp-version` file exists), the bundled `update-llama-server.ps1` runs in a background console to fetch the latest CUDA-matched Windows release from GitHub. A **Update llama-server** button in Settings runs it on demand.                                                                                      |
 | **Speed readout**             | Prompt-processing and generation tokens/s parsed from the server log and shown in the header.                                                                                                                                                                                                                                                |
-| **Benchmark menu**            | `llama-bench` runner with sweeps (batch, KV cache, threads, MoE) and Markdown reports, using the same `models.ini`.                                                                                                                                                                                                                          |
+| **Benchmark menu**            | `llama-bench` runner for the selected model: tick tests (baseline, batch, KV cache, threads, MoE, context depth, custom), pick values, compare the results in a chart or table. Markdown reports included.                                                                                                                                                                                                                          |
 | **Safe editing**              | Comments and layout in `models.ini` are preserved; a `models.ini.bak` is written on every save; edits made in an external editor are picked up when the window regains focus.                                                                                                                                                                |
 | **Model info (Hugging Face)** | Right-click a model → **Model info…**, or use the **⌕ HF** button next to the title (it has a search box). Searches the Hugging Face API, shows the 10 most downloaded matches as expandable rows with all details and a link to the model page. Shown only while `huggingface.co` is reachable. See [Model info](#model-info-hugging-face). |
 | **Quality of life**           | Model filter with arrow-key switching, context menu, duplicate / rename / delete, "New from GGUF…" file picker, log copy/save, dark theme with dark title bar.                                                                                                                                                                               |
@@ -297,22 +297,23 @@ Look up a model on [Hugging Face](https://huggingface.co) without leaving the ap
 
 | Key                  | Action                                        |
 | -------------------- | --------------------------------------------- |
-| `F5`                 | Start model (restart if running)              |
-| `Shift+F5`           | Stop (also cancels a pending start)           |
+| `F5`                 | Start model (restart if running) / benchmark  |
+| `Shift+F5`           | Stop (server start or benchmark, too)         |
 | `F6`                 | Open WebUI in the browser                     |
 | `Ctrl+S`             | Save config to `models.ini`                   |
 | `Ctrl+F`             | Focus model filter (`↑` / `↓` switches model) |
 | `Ctrl+Shift+N`       | New model from a GGUF file                    |
 | `Ctrl+Shift+D`       | Duplicate selected model                      |
 | `Ctrl+R`             | Reload `models.ini`                           |
-| `Ctrl+L`             | Clear console                                 |
+| `Ctrl+L`             | Clear console / benchmark log                 |
 | `Ctrl+1` / `2` / `3` | Console / Config / Settings tab               |
+| `Ctrl+1` … `4`       | Benchmark: Tests / Results / Log / Settings   |
 
 Starting a model auto-saves unsaved config changes first.
 
 ## Settings reference
 
-Stored in `settings.ini` next to the app (shared with the Benchmark menu):
+Stored in `settings.ini` next to the app (shared with the Benchmark view, which saves its fields by itself):
 
 ```ini
 [paths]
@@ -341,7 +342,7 @@ server/widgets/hf_info.py  Hugging Face model info dialog and search
 server/server_panel.py  llama-server runner: models.ini editor, process control, console
 server/agents/          Agent workflows: graph store, local hub, stdio MCP bridge
 server/views/graph.py   Agent graph editor (Console tab when models-max != 1)
-bench/bench_panel.py    llama-bench menu (sweeps + Markdown reports)
+bench/                  llama-bench view (tests, results chart, Markdown reports)
 build.bat               One-file build (packer/: C stub + embedded Python)
 run-dev.bat             Run from source
 update-llama-server.ps1 Auto-downloads latest llama.cpp Windows CUDA release

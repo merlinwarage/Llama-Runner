@@ -186,9 +186,11 @@ class SidebarMixin:
         m = self.menu
         m.delete(0, "end")
         if name != GLOBAL:
-            m.add_command(label="Start / Restart (F5)", command=self.toggle_start)
+            m.add_command(label="Start / Restart (F5)", command=lambda: (self.on_show(), self.toggle_start()))
             m.add_command(label="Stop (Shift+F5)", command=self.stop)
             m.add_command(label="Open WebUI (F6)", command=self.open_webui)
+            if self.on_bench:
+                m.add_command(label="Benchmark", command=self.on_bench)
             m.add_separator()
             m.add_command(label="Duplicate", command=self.duplicate)
             m.add_command(label="Rename\u2026", command=self.rename)
@@ -231,14 +233,6 @@ class SidebarMixin:
             self.show_tab("config")
         if self.on_activate:
             self.on_activate()
-
-    def select_visual(self):
-        for n, it in self.items.items():
-            it.set_selected(n == self.selected)
-
-    def deselect_visual(self):
-        for it in self.items.values():
-            it.set_selected(False)
 
     def _confirm_leave(self):
         r = messagebox.askyesnocancel("Unsaved changes", f"Save changes to [{self.selected}] first?")

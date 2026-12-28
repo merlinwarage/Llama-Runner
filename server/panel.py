@@ -46,10 +46,12 @@ class ServerPanel(
     CommonMixin,
     tk.Frame,
 ):
-    def __init__(self, master, T, Btn, fonts, app_dir, on_ini_changed=None, on_activate=None, app_version=""):
+    def __init__(self, master, T, Btn, fonts, app_dir, on_ini_changed=None, on_activate=None, app_version="",
+                 on_show=lambda: None, on_bench=None):
         super().__init__(master, bg=T["bg"])
         self.T, self.Btn, self.F, self.app_dir = T, Btn, fonts, app_dir
         self.on_ini_changed, self.on_activate = on_ini_changed, on_activate
+        self.on_show, self.on_bench = on_show, on_bench  # switch the window to this panel / to the benchmark
         self.settings_path = os.path.join(app_dir, SETTINGS_FILE)
         self.s = load_srv_settings(self.settings_path)
         self.runners, self.items, self.visible = {}, {}, []

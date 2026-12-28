@@ -1,9 +1,8 @@
-"""models_ini (split from bench_panel.py)"""
+"""Read-only access to models.ini for the benchmark, and what a model hands down to llama-bench."""
 import configparser
 import os
-import shutil
-
 import re
+import shutil
 
 from bench.constants import FA_OK, FLAGS, INHERIT, NUM_LIST
 from bench.settings_store import norm
@@ -45,7 +44,7 @@ def load_models(path):
 # models.ini key aliases (llama-server long/short names) for the bench flags we inherit
 ALIASES = {"fa": ("fa", "flash-attn"), "n-gpu-layers": ("n-gpu-layers", "ngl"), "n-cpu-moe": ("n-cpu-moe", "ncmoe"),
            "cache-type-k": ("cache-type-k", "ctk"), "cache-type-v": ("cache-type-v", "ctv")}
-_FA_MAP = {"true": "1", "false": "0", "yes": "1", "no": "0", "enabled": "1", "disabled": "0"}
+_FA_MAP = {"true": "on", "false": "off", "yes": "on", "no": "off", "enabled": "on", "disabled": "off", "1": "on", "0": "off"}
 _TYPE_RE = re.compile(r"^[A-Za-z0-9_]+$")
 
 
@@ -58,18 +57,19 @@ def _inherit_ok(key, v):
     return bool(NUM_LIST.match(v))
 
 
+def inherited(key, model_opts):
+    """The model's own value for a bench parameter (models.ini, [*] merged in), or '' when it has none llama-bench accepts."""
+    if key not in INHERIT:
+        return ""
+    v = ""
+    for alias in ALIASES.get(key, (key,)):
+        v = norm(model_opts.get(alias))
+        if v:
+            break
+    if key == "fa":
+        v = _FA_MAP.get(v.lower(), v)
+    return v if v and _inherit_ok(key, v) else ""
+
+
 def effective(cfg, model_opts):
-    vals = {}
-    for key, _ in FLAGS:
-        v = norm(cfg["bench"].get(key))
-        if not v and key in INHERIT:
-            for alias in ALIASES.get(key, (key,)):
-                v = norm(model_opts.get(alias))
-                if v:
-                    break
-            if key == "fa":
-                v = _FA_MAP.get(v.lower(), v)
-            if v and not _inherit_ok(key, v):
-                v = ""
-        vals[key] = v
-    return vals
+    return {key: norm(cfg["bench"].get(key)) or inherited(key, model_opts) for key, _ in FLAGS}

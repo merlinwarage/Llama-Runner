@@ -1,52 +1,54 @@
-"""Benchmark worker thread: start / stop / output pump (split from bench_panel.py)"""
+"""Benchmark worker thread: start / stop / output pump."""
 import os
 import queue
 import re
 import subprocess
 import threading
 from datetime import datetime
-from tkinter import messagebox
 
-from bench.cmdline import build_plan
-from bench.constants import MODES, NO_WINDOW
+from bench.constants import NO_WINDOW
 from bench.models_ini import resolve_path
-from bench.results import best_summary
-from bench.settings_store import validate
+from bench.results import BenchResult, TableParser
 
 
 class RunnerMixin:
     """Benchmark worker thread: start / stop / output pump."""
-    def start(self, mode):
+    def start(self):
         if self.running:
-            messagebox.showwarning("Busy", "A benchmark is still running. Stop it first.")
             return
+        for c in self.chip_edits:
+            c.commit()  # a value typed but not confirmed with Enter still counts
+        self._apply()
         m = self.models.get(self.selected)
-        if not m:
-            messagebox.showinfo("Benchmark", "Select a model first.")
+        if self.errors or not m or not self.plan:
+            self.show_tab("tests")  # the page already says what is missing
             return
-        if not os.path.isfile(m["model"]):
-            self.write(f"Model file not found: {m['model']}\n", "err")
-            return
-        exe = resolve_path(self.cfg["paths"]["bench_exe"], self.app_dir)
-        if not os.path.isfile(exe):
-            self.write(f"llama-bench not found: {exe}\nSet it in Settings.\n", "err")
-            return
-        errs = validate(self.cfg)
-        if errs:
-            self.write("Invalid settings:\n  " + "\n  ".join(errs) + "\n", "err")
-            return
-        plan = build_plan(mode, self.cfg, m)
-        if not plan:
-            self.write("Nothing to run - check the sweep lists in Settings.\n", "err")
-            return
+        exe = self.bench_exe()
         out_dir = resolve_path(self.cfg["paths"]["output_dir"], self.app_dir)
-        os.makedirs(out_dir, exist_ok=True)
+        problem = ""
+        if not os.path.isfile(m["model"]):
+            problem = f"Model file not found: {m['model']}"
+        elif not os.path.isfile(exe):
+            problem = f"llama-bench not found: {exe}\nSet the path in the Settings tab."
+        else:
+            try:
+                os.makedirs(out_dir, exist_ok=True)
+            except OSError as e:
+                problem = f"Cannot create the report folder: {e}"
+        if problem:
+            self.write(problem + "\n", "err")
+            self.show_tab("log")
+            return
         self.running, self.stop_flag = True, False
-        diag = self.cfg["bench"].get("show-diagnostics", "0") == "1"
-        title = {k: t for k, t, _ in MODES}[mode]
-        self.write(f"\n=== {self.selected} \u00B7 {title} \u00B7 {len(plan)} run(s) ===\n", "info")
-        self.set_state("running")
-        threading.Thread(target=self._worker, args=(self.selected, m["model"], exe, plan, out_dir, diag), daemon=True).start()
+        self.active = self.results[self.selected] = BenchResult(self.selected, self.plan)
+        diag = self.cfg["bench"]["show-diagnostics"] == "1"
+        self.write(f"\n=== {self.selected} \u00B7 {len(self.plan)} run(s) ===\n", "info")
+        self.btn_run._bg = self.T["panel2"]
+        self.btn_run.config(bg=self.T["panel2"], fg=self.T["muted"])
+        self._refresh_chip()
+        self._refresh_note()
+        self.show_tab("results")
+        threading.Thread(target=self._worker, args=(self.selected, m["model"], exe, self.plan, out_dir, diag), daemon=True).start()
 
     def _drain(self, stream, sink, show):
         for line in stream:
@@ -55,22 +57,23 @@ class RunnerMixin:
                 self.q.put(("log", line, "dim"))
 
     def _worker(self, name, model_path, exe, plan, out_dir, diag):
-        total, all_out, failed = len(plan), [], False
+        total, failed = len(plan), False
         try:
-            for i, (label, args) in enumerate(plan, 1):
+            for i, run in enumerate(plan, 1):
                 if self.stop_flag:
                     break
-                cmd = [exe] + args
-                self.q.put(("state", "running", f"{i}/{total} {label}"))
+                label, cmd = run.label, [exe] + run.args
+                self.q.put(("run", i - 1))
                 self.q.put(("log", f"\n[{i}/{total}] {label}\n> {subprocess.list2cmdline(cmd)}\n", "cmd"))
                 started = datetime.now()
-                out_lines, err_lines = [], []
+                out_lines, err_lines, parser = [], [], TableParser()
                 try:
                     self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                                  encoding="utf-8", errors="replace", cwd=os.path.dirname(exe) or None,
                                                  creationflags=NO_WINDOW)
                 except Exception as e:
                     self.q.put(("log", f"Cannot start llama-bench: {e}\n", "err"))
+                    self.q.put(("failed", i - 1, "llama-bench could not be started"))
                     failed = True
                     break
                 from server.winqos import disable_throttling  # lazy: server/__init__ imports bench_panel (cycle at import time)
@@ -84,14 +87,17 @@ class RunnerMixin:
                 for line in self.proc.stdout:
                     out_lines.append(line)
                     self.q.put(("log", line, None))
+                    row = parser.feed(line)
+                    if row:
+                        self.q.put(("row", i - 1, row))
                 code = self.proc.wait()
                 t.join(3)
-                all_out += out_lines
                 if self.stop_flag:
                     break
                 if code != 0:
                     failed = True
                     self.q.put(("log", f"exit code {code}\n" + "".join(err_lines[-15:]), "err"))
+                    self.q.put(("failed", i - 1, error_line(err_lines) or f"exit code {code}"))
                 secs = (datetime.now() - started).total_seconds()
                 try:
                     safe = re.sub(r"[^a-zA-Z0-9_.-]", "_", f"{name}_{label}")
@@ -108,9 +114,6 @@ class RunnerMixin:
                     self.q.put(("log", f"saved {path}  ({secs:.0f}s)\n", "ok" if code == 0 else "err"))
                 except OSError as e:
                     self.q.put(("log", f"report write failed: {e}\n", "err"))
-            summary = best_summary(all_out)
-            if summary:
-                self.q.put(("log", "\n" + summary, "ok"))
         except Exception as e:
             failed = True
             self.q.put(("log", f"internal error: {e}\n", "err"))
@@ -129,7 +132,7 @@ class RunnerMixin:
 
     def _pump(self):
         # coalesce consecutive log lines with the same tag into one Text insert per tick
-        buf, tag = [], None
+        buf, tag, redraw = [], None, False
 
         def flush():
             if buf:
@@ -145,15 +148,38 @@ class RunnerMixin:
                     tag = item[2]
                     continue
                 flush()
-                if item[0] == "state":
-                    self.set_state(item[1], item[2])
+                res, redraw = self.active, True
+                if item[0] == "run":
+                    res.current = item[1]
+                elif item[0] == "row":
+                    res.add(item[1], *item[2])
+                elif item[0] == "failed":
+                    res.failed[item[1]] = item[2]
                 elif item[0] == "end":
-                    self.running = False
-                    self.set_state(item[1])
+                    self._finished(item[1])
         except queue.Empty:
             pass
         finally:
             try:
                 flush()
+                if redraw:
+                    self._refresh_chip()
+                    if self.tab == "results" and self.active.model == self.selected:
+                        self.render_results()
             finally:
                 self.after(50, self._pump)
+
+    def _finished(self, state):
+        self.running = False
+        self.active.state, self.active.ended = state, datetime.now()
+        summary = self.active.summary()
+        if summary:
+            self.write("\n" + summary, "ok")
+        self.btn_run._bg = self.T["accent_bg"]
+        self.btn_run.config(bg=self.T["accent_bg"], fg="white")
+        self._refresh_note()
+
+
+def error_line(lines):
+    """The most telling stderr line of a failed run, or ''."""
+    return next((ln.strip() for ln in reversed(lines) if "error" in ln.lower()), "")
