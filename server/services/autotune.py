@@ -71,12 +71,13 @@ class Prober:
         self.cache, self.lock = {}, threading.Lock()
 
     def __call__(self, ctx, kv, ubatch, experts_in_ram=False):
-        """(GPU MiB, host MiB) with every layer on the GPU, except the MoE experts if experts_in_ram."""
+        """(GPU MiB, host MiB) with every layer on the GPU, except the MoE experts if experts_in_ram.
+        kv: one type, or 'K type/V type'."""
         key = (ctx, kv, ubatch, experts_in_ram)
         with self.lock:
             if key in self.cache:
                 return self.cache[key]
-        cmd = [self.tool] + self.args + ["-c", str(ctx), "-ctk", kv, "-ctv", kv, "-fa", "auto", "-ub", str(ubatch),
+        cmd = [self.tool] + self.args + ["-c", str(ctx), "-ctk", kv.split("/")[0], "-ctv", kv.split("/")[-1], "-fa", "auto", "-ub", str(ubatch),
                                          "-b", str(max(2048, ubatch)), "-ngl", "999", "-fitp", "on"] + (["-cmoe"] if experts_in_ram else [])
         p = subprocess.run(cmd, capture_output=True, stdin=subprocess.DEVNULL, timeout=120,
                            cwd=os.path.dirname(self.tool), creationflags=NO_WINDOW)
@@ -96,11 +97,15 @@ class Prober:
         return gpu, host
 
 
-def features(exe):
-    """Options this llama-server build knows, from its --help (builds differ, a model can have its own exe)."""
+def help_text(exe):
     p = subprocess.run([exe, "--help"], capture_output=True, stdin=subprocess.DEVNULL, timeout=30,
                        cwd=os.path.dirname(exe) or None, creationflags=NO_WINDOW)
-    text = (p.stdout + p.stderr).decode("utf-8", "replace")
+    return (p.stdout + p.stderr).decode("utf-8", "replace")
+
+
+def features(exe):
+    """Options this llama-server build knows, from its --help (builds differ, a model can have its own exe)."""
+    text = help_text(exe)
     return {"moe_cache": "--moe-cache-fit" in text and "--moe-cache-cpu-share" in text, "mtp": "draft-mtp" in text}
 
 

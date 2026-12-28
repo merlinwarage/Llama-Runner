@@ -63,6 +63,8 @@ class ConfigGeneralMixin:
             self.cfg_sub_btns[n] = b
         self.Btn(strip, "\u2699 Auto-configure\u2026", self.auto_configure, T["panel2"], T["hover"],
                  font=F["ui"]).pack(side="right")
+        self.Btn(strip, "\u2728 AI review\u2026", self.ai_review, T["panel2"], T["hover"],
+                 font=F["ui"]).pack(side="right", padx=(0, 6))
         self.adv_page = self._build_advanced(outer)
         self._cfg_sub("main")
         cv.bind_all("<MouseWheel>", self._config_wheel, add="+")

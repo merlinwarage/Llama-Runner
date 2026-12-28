@@ -193,6 +193,16 @@ Stop running servers first: their VRAM counts as used.
 
 **⏱ Test speed…** (optional) measures instead of calculating. It starts the real `llama-server` with your settings and the suggested ones, then changes one setting at a time (MoE cache CPU share, MTP draft length, micro-batch, CPU threads) and keeps a change only if it is at least 5% faster and leaves some VRAM free. Variants are ranked by the time for one typical answer (2000 prompt tokens, 400 generated). Large models take several minutes, because every run loads the model again. **Stop** ends the test and its server at once.
 
+## AI review
+
+**Config tab → ✨ AI review…** asks a model that is running in the app to review the settings of the selected model (another one, or itself). Unlike Auto-configure it can use your notes: it reads the comment above the section, what you type into the dialog, the hardware facts and the sampling values recommended in the model file.
+
+- **Local**: the request goes only to the `llama-server` started by the app. API keys, tokens and folder paths are not sent.
+- **Checked**: the model can only use a fixed list of settings. Values are validated, options your `llama-server` build does not know are dropped, and changes that need more memory are measured with `llama-fit-params`. Changes that do not fit in VRAM, and settings that only affect speed, are not ticked: a model cannot measure speed.
+- **⏱ Test speed…** measures the suggestions with the real `llama-server`, one after the other (settings that belong together are tested together), and ticks only what helped. It needs the VRAM, so it asks to stop the running model first.
+- **Nothing is saved automatically**: same preview as Auto-configure. **Save as copy** creates `<name>-ai`.
+- It is an opinion and can be wrong. Larger models (about 20B and up) give better reviews; small ones may fail to answer in the required format. Thinking models can take a few minutes.
+
 ## MCP
 
 Set once in **Settings**:

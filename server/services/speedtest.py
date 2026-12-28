@@ -173,6 +173,23 @@ class SpeedTest:
         self.report("result", res)
         return res
 
+    def run_changes(self, current, groups):
+        """Try each group on top of what was kept so far: [(kept, result before, result with it)] in the same order.
+        groups: [(label, function(settings) -> settings, must be faster)]; without the last one a group is also kept
+        when it is not slower."""
+        best, res, out = current, self._try("Your settings", current), []
+        for label, change, must_win in groups:
+            cfg = change(best)
+            new = self._try(label, cfg)
+            tight = new.get("free") is not None and new["free"] < MIN_FREE_MIB
+            kept = bool(new["seconds"]) and not tight and (
+                not res["seconds"] or (new["seconds"] * WIN <= res["seconds"] if must_win
+                                       else new["seconds"] <= res["seconds"] * WIN))
+            out.append((kept, res, new))
+            if kept:
+                best, res = cfg, new
+        return out
+
     def run(self, current, suggested, steps):
         """(settings, result) of the fastest variant; settings is None when nothing worked.
         steps(cfg) -> ladders for the settings that won the first round."""
