@@ -15,7 +15,7 @@ from server.args import browse_host, join_base, unquote
 from server.constants import BOOL_FLAGS, FALSE, NEGATABLE, PATH_KEYS, TRUE
 from server.services import hardware
 from server.services.autotune import MTP_WORK_MIB, PROJ_WORK_MIB, Prober, TuneError, features, fit_tool, help_text, _gb, _mib
-from server.services.gguf_meta import model_info, read_meta
+from server.services.gguf_meta import NO_INFO, model_info
 from server.views.config.spec import ADV_GROUPS, INT_KEYS, KV_TYPES, LOAD_MODES, ROWS
 
 MAX_TOKENS = 16000     # thinking included
@@ -140,13 +140,10 @@ def _memory(exe, base, merged, info, hw, proj, probes):
 def gather(exe, base, name, comment, merged, own):
     """Facts about the model and the PC. Slow (starts helper processes)."""
     path = join_base(merged.get("model", ""), base)
-    info, sampling = {"arch": "", "train_ctx": 0, "moe": False, "mtp": False, "layers": 0}, {}
     try:
         info = model_info(path)
-        sampling = {k.rsplit(".", 1)[1]: round(v, 3) if isinstance(v, float) else v
-                    for k, v in read_meta(path).items() if k.startswith("general.sampling.") and v is not None}
     except (OSError, ValueError):
-        pass
+        info = dict(NO_INFO)
     hw = {"gpus": [], "cpu": hardware.cpu(), "ram": hardware.ram()}
     can = {"moe_cache": False, "mtp": False}
     options = ""
@@ -161,7 +158,7 @@ def gather(exe, base, name, comment, merged, own):
     probes = {}
     can_probe = os.path.isfile(fit_tool(exe)) and os.path.isfile(path)
     memory = lambda cfg: _memory(exe, base, cfg, info, hw, proj, probes) if can_probe else None
-    return {"name": name, "comment": comment, "merged": merged, "own": own, "info": info, "sampling": sampling, "hw": hw,
+    return {"name": name, "comment": comment, "merged": merged, "own": own, "info": info, "hw": hw,
             "can": can, "proj": proj, "memory": memory, "need": memory(merged), "size": _mib(path), "options": options}
 
 
@@ -182,9 +179,9 @@ def messages(facts, focus):
     out = [f"MODEL: {facts['name']}", f"file: {_shown('model', m.get('model', ''))} ({_gb(facts['size'])})"]
     out.append(f"architecture: {info['arch'] or 'unknown'}, {'mixture of experts' if info['moe'] else 'dense'}, trained "
                f"context: {info['train_ctx'] or 'unknown'}, own draft layers (MTP): {'yes' if info['mtp'] else 'no'}")
-    if facts["sampling"]:
+    if info["sampling"]:
         out.append("sampling values recommended in the model file: "
-                   + ", ".join(f"{k} = {v}" for k, v in facts["sampling"].items()))
+                   + ", ".join(f"{k} = {v}" for k, v in info["sampling"].items()))
     out.append("\nPC:")
     out += [f"GPU: {g['name']}, {_gb(g['total'])} VRAM" for g in hw["gpus"]] or ["GPU: none usable"]
     out.append(f"CPU: {hw['cpu']['name']}, {hw['cpu']['cores']} cores; RAM: {_gb(hw['ram'][0])}")

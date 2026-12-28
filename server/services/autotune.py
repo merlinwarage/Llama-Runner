@@ -17,14 +17,24 @@ from concurrent.futures import ThreadPoolExecutor
 from server.args import build_args, join_base, unquote
 from server.constants import FALSE, IS_WIN, NO_WINDOW, TRUE
 from server.services import hardware
-from server.services.gguf_meta import missing_shards, model_info
+from server.services.gguf_meta import NO_INFO, missing_shards, model_info
 
-GOALS = (("balanced", "Balanced"), ("speed", "Max speed"), ("context", "Max context"))
+# what the model is used for: (key, label, explanation)
+USES = (("mixed", "A bit of everything", "Up to 64k context: enough for most things, without giving up speed for it."),
+        ("chat", "Chat", "Up to 32k context: short questions and answers, as fast as possible."),
+        ("code", "Coding & agents", "Up to 128k context, because agents send long prompts, and faster prompt reading if "
+                                    "it fits."),
+        ("docs", "Long documents", "The largest context that fits, up to the limit of the model. Can be slower."),
+        ("images", "Images", "Up to 32k context, and the vision projector stays on the GPU."))
 # cap: largest context worth asking for (0 = what the model was trained for); usable: below this, moving part of the
-# model to the CPU beats a tiny context; partial: context when the model does not fit in VRAM anyway
-LIMITS = {"balanced": dict(cap=65536, usable=16384, partial=32768, ubatch=512),
-          "speed": dict(cap=32768, usable=8192, partial=16384, ubatch=1024),
-          "context": dict(cap=0, usable=32768, partial=131072, ubatch=512)}
+# model to the CPU beats a tiny context; partial: context when the model does not fit in VRAM anyway; enough: with this
+# much, a larger micro-batch or the projector on the GPU is worth more than still more context; cached: cap with the MoE
+# cache, where every bit of context makes the cache smaller; keep: a larger context set by the user stays if it fits
+LIMITS = {"mixed": dict(cap=65536, usable=16384, partial=32768, ubatch=512, enough=32768, cached=65536, keep=True),
+          "chat": dict(cap=32768, usable=8192, partial=16384, ubatch=1024, enough=32768, cached=32768, keep=False),
+          "code": dict(cap=131072, usable=24576, partial=32768, ubatch=1024, enough=65536, cached=65536, keep=True),
+          "docs": dict(cap=0, usable=32768, partial=131072, ubatch=512, enough=0, cached=0, keep=False),
+          "images": dict(cap=32768, usable=8192, partial=16384, ubatch=1024, enough=16384, cached=32768, keep=True)}
 STEPS = [4096, 8192, 16384, 24576, 32768, 49152, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 1048576]
 KV = ("f16", "q8_0")          # best quality first; lower types cost visible quality and are left to the user
 PROJ_WORK_MIB = 300           # projector buffers on top of its file size (rough, image size dependent)
@@ -109,24 +119,28 @@ def features(exe):
     return {"moe_cache": "--moe-cache-fit" in text and "--moe-cache-cpu-share" in text, "mtp": "draft-mtp" in text}
 
 
-def _cap(goal, train_ctx, own_ctx):
-    """Largest context to try. Balanced keeps a larger one the user chose for this model, if it fits."""
-    cap = LIMITS[goal]["cap"] or train_ctx or 131072
-    if goal == "balanced":
+def _cap(use, train_ctx, own_ctx, limit="cap"):
+    """Largest context to try."""
+    cap = LIMITS[use][limit] or train_ctx or 131072
+    if LIMITS[use]["keep"]:
         cap = max(cap, own_ctx)
     return min(cap, train_ctx or cap)
 
 
-def _choose_cached(goal, probe, hw, train_ctx, proj, own_ctx):
+def _choose_cached(use, probe, hw, train_ctx, proj, own_ctx):
     """Like _choose for a MoE model larger than the VRAM: experts in RAM, the VRAM left over caches the busy ones."""
-    cap = _cap(goal, train_ctx, own_ctx)
-    room = hw["budget"] - CACHE_MIN_MIB
+    cap = _cap(use, train_ctx, own_ctx, "cached")
+    on_gpu = use == "images" and proj > 0
+    room = hw["budget"] - CACHE_MIN_MIB - (proj + PROJ_WORK_MIB if on_gpu else 0)
     ctx = _best_ctx(lambda c, kv, ub: probe(c, kv, ub, True), True, "q8_0", CACHE_UBATCH, room, cap)
     if ctx < min(8192, cap):
         return None
     need, host = probe(ctx, "q8_0", CACHE_UBATCH, True)
-    host += proj + PROJ_WORK_MIB if proj else 0
-    return dict(ctx=ctx, kv="q8_0", ubatch=CACHE_UBATCH, proj_gpu=False, need=need, spill=0, host=host,
+    if on_gpu:
+        need += proj + PROJ_WORK_MIB
+    elif proj:
+        host += proj + PROJ_WORK_MIB
+    return dict(ctx=ctx, kv="q8_0", ubatch=CACHE_UBATCH, proj_gpu=on_gpu, need=need, spill=0, host=host,
                 train=train_ctx, cache=hw["budget"] - need)
 
 
@@ -146,19 +160,21 @@ def _best_ctx(probe, on_gpu, kv, ubatch, budget, cap):
     return 0
 
 
-def _choose(goal, probe, hw, train_ctx, proj, kvs, own_ctx):
-    """{ctx, kv, ubatch, proj_gpu, need, spill, host} for one goal."""
-    lim, on_gpu = LIMITS[goal], bool(hw["gpus"])
-    cap = _cap(goal, train_ctx, own_ctx)
+def _choose(use, probe, hw, train_ctx, proj, kvs, own_ctx):
+    """{ctx, kv, ubatch, proj_gpu, need, spill, host} for one use."""
+    lim, on_gpu = LIMITS[use], bool(hw["gpus"])
+    cap = _cap(use, train_ctx, own_ctx)
     usable, ub, budget = min(lim["usable"], cap), lim["ubatch"], hw["budget"]
     if not on_gpu:
         ub = 512
     side = 0 if on_gpu else 1
     proj_need = proj + PROJ_WORK_MIB if proj else 0
-    enough = cap if goal == "context" else min(cap, 32768)
+    enough = min(cap, lim["enough"] or cap)
+    # llama-server reserves room for the projector by itself, but a big one would push too much of the model out
+    stay = use == "images" and proj > 0 and on_gpu and proj_need < budget / 3
     picks = []
     # a smaller batch is given up before the projector leaves the GPU: images would get much slower
-    for proj_gpu, batch in [(g, b) for g in ((True, False) if proj and on_gpu else (False,))
+    for proj_gpu, batch in [(g, b) for g in ((True,) if stay else (True, False) if proj and on_gpu else (False,))
                             for b in dict.fromkeys((ub, 512))]:
         room = budget - (proj_need if (proj_gpu or not on_gpu) else 0)
         found = [(_best_ctx(probe, on_gpu, kv, batch, room, cap), kv, proj_gpu, batch) for kv in kvs]
@@ -167,7 +183,7 @@ def _choose(goal, probe, hw, train_ctx, proj, kvs, own_ctx):
             break
     ctx, kv, proj_gpu, ub = max(picks, key=lambda f: f[0])
     if ctx < usable:  # does not fit: --fit puts the rest on the CPU, so keep VRAM for layers
-        ctx, kv, proj_gpu, ub = min(lim["partial"], cap), kvs[-1], False, 512
+        ctx, kv, proj_gpu, ub = min(lim["partial"], cap), kvs[-1], stay, 512
     gpu, host = probe(ctx, kv, ub)
     need = probe(ctx, kv, ub)[side] + (proj_need if (proj_gpu or not on_gpu) else 0)
     spill = max(0, need - budget) if on_gpu else 0
@@ -179,14 +195,48 @@ def _gb(mib):
     return f"{mib / 1024:.1f} GB" if mib >= 1000 else f"{mib:.0f} MB"
 
 
+def _now(key, merged, own):
+    if key not in merged:
+        return "not set"
+    return (unquote(merged[key]) or "on") + ("" if key in own else "  (global)")
+
+
+def _no_text(merged):
+    """The model does not write text (embeddings, reranking)."""
+    return any(_is(merged, k, TRUE) for k in ("embeddings", "embedding", "reranking"))
+
+
+def sampling_rows(rec, merged, own):
+    """(rows, keys to leave unticked, notes) for the author's sampling values. Values that are not set need no row:
+    llama-server then takes them from the model file itself."""
+    rows, off = [], set()
+    if _no_text(merged):
+        return rows, off, []
+    if not rec:
+        return rows, off, ["The model file has no recommended sampling values, so temperature and the like are left as "
+                           "they are. The web page of the model may list them."]
+    for key, val in rec.items():
+        try:
+            if key not in merged or float(unquote(merged[key])) == float(val):
+                continue
+        except ValueError:
+            pass
+        why = "recommended in the model file"
+        if key in own:
+            off.add(key)
+            why += "; not ticked, because you set your own value for this model"
+        else:
+            why += "; the global [*] value overrides it now"
+        rows.append((key, _now(key, merged, own), val, why))
+    return rows, off, []
+
+
 def _rows(c, merged, own, hw, proj, moe, table, mtp):
     """([(key, now, new, reason)], [notes]); new = '' clears the model's own key."""
     rows, notes, on_gpu = [], [], bool(hw["gpus"])
 
     def now(key):
-        if key not in merged:
-            return "not set"
-        return (unquote(merged[key]) or "on") + ("" if key in own else "  (global)")
+        return _now(key, merged, own)
 
     def want(key, new, reason):
         if unquote(merged.get(key, "")).lower() != new:
@@ -209,7 +259,7 @@ def _rows(c, merged, own, hw, proj, moe, table, mtp):
         want(key, c["kv"], kv_why if cur in KV + ("f32", "bf16") else f"better quality than {cur}, there is room for it")
     if unquote(merged.get("flash-attn", "")).lower() in FALSE:
         want("flash-attn", "on", "faster, and needed for a quantized V cache")
-    if not any(_is(merged, k, TRUE) for k in ("embeddings", "embedding", "reranking")):  # there it limits the input
+    if not _no_text(merged):  # there it limits the input
         want("ubatch-size", str(c["ubatch"]), "faster prompt processing, VRAM allows it" if c["ubatch"] > 512
              else "llama.cpp default; larger would take memory from the model")
     batch = unquote(merged.get("batch-size", ""))
@@ -281,7 +331,8 @@ def _rows(c, merged, own, hw, proj, moe, table, mtp):
 
 
 def analyse(exe, merged, own, base):
-    """{'hw': ..., 'info': ..., 'plans': {goal: (choice, rows, notes)}}; TuneError with the reason when impossible.
+    """{'hw': ..., 'info': ..., 'plans': {use: (choice, rows, notes, keys to leave unticked)}}; TuneError with the reason
+    when impossible. 'images' is only planned for a model with a vision projector.
     Slow (a few seconds, starts helper processes): call it from a worker thread."""
     if not os.path.isfile(exe):
         raise TuneError(f"llama-server not found:\n{exe}")
@@ -302,7 +353,7 @@ def analyse(exe, merged, own, base):
     except OSError as e:
         raise TuneError(f"Cannot read the model file: {e}") from e
     except ValueError:  # a newer header than we know: go on without it, llama.cpp decides whether the file is good
-        info = {"arch": "", "train_ctx": 0, "moe": False, "mtp": False, "layers": 0}
+        info = dict(NO_INFO)
     proj_file = join_base(merged.get("mmproj", ""), base)
     proj = _mib(proj_file) if proj_file else 0
     draft = join_base(merged.get("spec-draft-model", "") or merged.get("model-draft", ""), base)
@@ -350,17 +401,18 @@ def analyse(exe, merged, own, base):
         with ThreadPoolExecutor(max_workers=4) as pool:
             kvs = [kv for kv, ok in zip(KV, pool.map(works, KV)) if ok]
 
-            def pick(goal):
-                c = _choose(goal, probe, hw, train, proj, kvs, own_ctx)
+            def pick(use):
+                c = _choose(use, probe, hw, train, proj, kvs, own_ctx)
                 if c["spill"] and info["moe"] and can["moe_cache"] and "q8_0" in kvs \
                         and not any(g["shared"] for g in gpus):  # nothing to gain when VRAM is RAM
-                    c = _choose_cached(goal, probe, hw, train, proj, own_ctx) or c
+                    c = _choose_cached(use, probe, hw, train, proj, own_ctx) or c
                 return dict(c, layers=info["layers"])
-            done = {g: c for (g, _), c in zip(GOALS, pool.map(lambda g: pick(g[0]), GOALS))}
+            uses = [u for u, *_ in USES if u != "images" or proj]
+            done = dict(zip(uses, pool.map(pick, uses)))
     except (OSError, subprocess.SubprocessError) as e:
         raise TuneError(f"llama-fit-params failed: {e}") from e
-    plans = {}
-    for goal, c in done.items():
+    plans, (extra_rows, off, extra_notes) = {}, sampling_rows(info["sampling"], merged, own)
+    for use, c in done.items():
         rows, notes = _rows(c, merged, own, hw, proj, info["moe"], sum(map(_mib, shards)), mtp)
         if extra:
             notes.append(f"The draft model is counted by its file size only ({_gb(extra)}).")
@@ -371,5 +423,5 @@ def analyse(exe, merged, own, base):
             notes.append("Several GPUs: planned with llama.cpp's default split between them.")
         if any(g["shared"] for g in gpus):
             notes.append("Integrated graphics use system RAM, so programs that need RAM leave less for the model.")
-        plans[goal] = (c, rows, notes)
+        plans[use] = (c, rows + extra_rows, notes + extra_notes, off)
     return {"hw": hw, "info": info, "plans": plans, "mtp": mtp}

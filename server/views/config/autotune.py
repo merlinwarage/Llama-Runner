@@ -9,7 +9,7 @@ from tkinter import messagebox
 
 from server.constants import GLOBAL
 from server.ini_doc import parse_kv
-from server.services.autotune import GOALS, TuneError, analyse
+from server.services.autotune import USES, TuneError, analyse
 from server.services.speedtest import SpeedTest, Stopped, ladders
 from server.widgets.dialogs import _place
 
@@ -215,7 +215,7 @@ class AutotuneDialog(TuneDialog):
         super().__init__(panel, f"Auto-configure [{name}]", glob, own)
         merged = self.merged
         self.q, self.res = queue.Queue(), None
-        self.goal = tk.StringVar(panel, "balanced")
+        self.use = tk.StringVar(panel, "mixed")
         self.run_btn = panel.Btn(self.bar, "\u23F1 Test speed\u2026", self._test, self.T["panel2"], self.T["hover"],
                                  font=self.F["bold"])
         self._label(self.body, "Checking the hardware and the model\u2026 this takes a few seconds.").pack(anchor="w")
@@ -266,19 +266,26 @@ class AutotuneDialog(TuneDialog):
         if self.p.running_count():
             self._label(self.body, "A server is running and its VRAM counts as used. Stop it and check again, unless "
                                    "both should run at the same time.", "warn", wraplength=760).pack(anchor="w", pady=(6, 0))
+        self._label(self.body, "What do you use this model for?", font="bold").pack(anchor="w", pady=(12, 0))
         row = tk.Frame(self.body, bg=T["bg"])
-        row.pack(anchor="w", pady=(12, 6))
-        for val, text in GOALS:
-            tk.Radiobutton(row, text=text, value=val, variable=self.goal, command=self._fill, bg=T["bg"], fg=T["text"],
+        row.pack(anchor="w", pady=(4, 0))
+        for val, text, _hint in USES:
+            if val not in self.res["plans"]:
+                continue
+            tk.Radiobutton(row, text=text, value=val, variable=self.use, command=self._fill, bg=T["bg"], fg=T["text"],
                            selectcolor=T["panel2"], activebackground=T["bg"], activeforeground=T["text"],
                            font=F["bold"], bd=0, highlightthickness=0, cursor="hand2").pack(side="left", padx=(0, 16))
+        self.hint = self._label(self.body, "", "muted")
+        self.hint.pack(anchor="w", pady=(0, 10))
         self.table = tk.Frame(self.body, bg=T["bg"])
         self.table.pack(fill="x")
         self._fill()
 
     def _fill(self):
-        _c, rows, notes = self.res["plans"][self.goal.get()]
-        self._table(rows, notes, "The current settings already match this goal.")
+        use = self.use.get()
+        _c, rows, notes, off = self.res["plans"][use]
+        self.hint.config(text=next(hint for u, _text, hint in USES if u == use))
+        self._table(rows, notes, "The current settings already suit this use.", off)
 
     # --- speed test ---
     def _test(self):
@@ -286,13 +293,15 @@ class AutotuneDialog(TuneDialog):
             messagebox.showinfo("Server running", "Stop the running server(s) first: the test needs the free VRAM.",
                                 parent=self.dlg)
             return
-        goal = self.goal.get()
-        choice = self.res["plans"][goal][0]
-        suggested = self._with([r for v, r in self.ticks if v.get()], self.merged)
+        choice = self.res["plans"][self.use.get()][0]
+        rows = [r for v, r in self.ticks if v.get()]
+        # sampling is not a matter of speed: both sides get the ticked values, so they are kept whichever wins
+        self.sampling = [r for r in rows if r[0] in self.res["info"]["sampling"]]
+        current, suggested = self._with(self.sampling, self.merged), self._with(rows, self.merged)
         hw, mtp = self.res["hw"], self.res["mtp"]
         cached, spill = bool(choice.get("cache")), choice["spill"] > 0
         self.run_btn.pack_forget()
-        self._begin_test(self.exe, hw, lambda test: test.run(self.merged, suggested,
+        self._begin_test(self.exe, hw, lambda test: test.run(current, suggested,
                                                              lambda c: ladders(c, hw, mtp, cached, spill)))
 
     def _test_done(self, kind, data):
@@ -315,8 +324,11 @@ class AutotuneDialog(TuneDialog):
         if not rows:
             self.status.config(text="Your settings are already the fastest of these.", fg=self.T["ok"])
             return
-        text = f"Fastest: {res['label']}{gain}.  Changes: " + ", ".join(
-            f"{k} = {n}" if n else f"{k} removed" for k, _o, n, _w in rows)
+        same = {r[0] for r in self.sampling}
+        say = lambda part: ", ".join(f"{k} = {n}" if n else f"{k} removed" for k, _o, n, _w in part) or "none"
+        text = f"Fastest: {res['label']}{gain}.  Changes: " + say([r for r in rows if r[0] not in same])
+        if same:
+            text += ".  Recommended in the model file, not tested for speed: " + say([r for r in rows if r[0] in same])
         self.status.config(text=text, fg=self.T["ok"], wraplength=760, justify="left")
         self.ticks = [(tk.BooleanVar(self.dlg, True), r) for r in rows]
         self.ok.config(text="Fill in the fastest")

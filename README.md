@@ -163,8 +163,6 @@ batch-size = 2048
 ubatch-size = 512
 ctx-size = 32768
 jinja = true
-temp = 0.6
-top-k = 20
 
 [Qwen3-0.6B-Q8_0]
 model = C:/models/Qwen3-0.6B-Q8_0.gguf
@@ -175,17 +173,27 @@ n-cpu-moe = 28
 ctx-size = 65536
 ```
 
+Think twice before you put sampling values (`temp`, `top-k`, `top-p`, `min-p`) into `[*]`: they override what the author of each model recommends. Many GGUF files contain recommended values, and `llama-server` uses them when nothing else is set. The `models.ini` that comes with the app therefore leaves them out. It also has no `ctx-size`: `llama-server` then uses the largest context that fits in the VRAM, and at least `fit-ctx`. **Without a GPU** it uses the full length of the model, which can need a lot of RAM, so set `ctx-size` there or use Auto-configure.
+
 ## Auto-configure
 
 **Config tab → ⚙ Auto-configure…** checks the PC and the selected model, then suggests load settings.
 
 - **What it checks**: GPUs (as your `llama-server` build sees them) and the VRAM that is really free, including what other programs use, RAM, physical/performance cores, the type of drive the model is on, and the model's real memory layout. The layout comes from `llama-fit-params`, which ships with newer llama.cpp builds and must be in the same folder as the `llama-server` used for that model.
 - **Any model**: there is no built-in model list. A new architecture works as soon as your llama.cpp build supports it.
-- **Goals**: *Balanced* (up to 64k context), *Max speed* (up to 32k, larger micro-batch if it fits), *Max context* (as much as fits, up to the model's own limit). A larger context that you set for the model yourself is kept in *Balanced* when it fits.
+- **What do you use this model for?** The answer decides how the VRAM is shared out:
+  - *A bit of everything*: up to 64k context.
+  - *Chat*: up to 32k, larger micro-batch if it fits.
+  - *Coding & agents*: up to 128k (64k with the MoE cache), larger micro-batch if it fits, because agents send long prompts.
+  - *Long documents*: as much context as fits, up to the model's own limit.
+  - *Images*: up to 32k, and the vision projector stays on the GPU unless it is too big for it. Only shown for models with an `mmproj`.
+
+  A larger context that you set for the model yourself is kept when it fits, except for *Chat*.
 - **Models larger than the VRAM**: dense models get a moderate context and leave the layer placement to `fit`. MoE models use llama.cpp's MoE cache (`moe-cache-fit`): the experts stay in RAM and the busiest ones are cached in VRAM.
 - **MTP**: models that contain their own draft layers get speculative decoding (`spec-type = draft-mtp`).
 - **Your llama-server build decides**: options that a build does not know are not suggested for it.
-- **What it sets**: context, KV cache type, micro-batch, threads, projector offload, load mode, MoE cache and MTP. Manual placement (`cpu-moe`, `override-tensor`, ...) is only removed when everything fits in VRAM. Temperature and other sampling values are left alone, because they depend on the model and not on the PC.
+- **What it sets**: context, KV cache type, micro-batch, threads, projector offload, load mode, MoE cache and MTP. Manual placement (`cpu-moe`, `override-tensor`, ...) is only removed when everything fits in VRAM.
+- **Sampling values** (temperature, top-k, ...) come only from the model file, if its author put recommended values there. They are suggested when your settings differ from them. If you set your own value for this model, the suggestion is not ticked. Without recommended values nothing is suggested.
 - **Nothing is saved automatically**: every suggestion shows the old value and the reason, and can be unticked. **Fill in settings** only fills in the form; `Ctrl+S` saves it, **Revert** undoes it.
 - **Save as copy** writes the ticked settings to a new model entry (`<name>-auto`) right away and leaves the original as it is, so you can compare both.
 

@@ -1,4 +1,5 @@
 """Minimal GGUF header reader: the few architecture keys Auto-configure needs. No tkinter imports here."""
+import math
 import os
 import struct
 
@@ -6,6 +7,9 @@ from server.services.ini_store import PART_RE
 
 _FMT = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f", 7: "<?", 10: "<Q", 11: "<q", 12: "<d"}
 _STR, _ARR = 8, 9
+# general.sampling.*: values recommended by the model's author; llama-server uses them itself when nothing else is set
+SAMPLING = {"temp": "temp", "top_k": "top-k", "top_p": "top-p", "min_p": "min-p", "penalty_repeat": "repeat-penalty",
+            "penalty_last_n": "repeat-last-n", "xtc_probability": "xtc-probability", "xtc_threshold": "xtc-threshold"}
 MAX_STR = 1 << 26  # a longer string means a damaged header
 
 
@@ -53,14 +57,26 @@ def read_meta(path):
         return meta
 
 
+NO_INFO = {"arch": "", "train_ctx": 0, "moe": False, "mtp": False, "layers": 0, "sampling": {}}
+
+
+def _sampling(meta):
+    """{models.ini key: value as text}"""
+    res = {}
+    for name, key in SAMPLING.items():
+        v = meta.get("general.sampling." + name)
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+            res[key] = str(v) if isinstance(v, int) else f"{v:.3g}"
+    return res
+
+
 def model_info(path):
-    """{arch, train_ctx, moe, mtp, layers} with 0 / False for what the file does not say. mtp = the file carries its own
-    draft layers (multi-token prediction)."""
+    """NO_INFO filled in with what the file says. mtp = it carries its own draft layers (multi-token prediction)."""
     meta = read_meta(path)
     arch = meta.get("general.architecture") or ""
     return {"arch": arch, "train_ctx": meta.get(f"{arch}.context_length") or 0,
             "moe": bool(meta.get(f"{arch}.expert_count")), "mtp": bool(meta.get(f"{arch}.nextn_predict_layers")),
-            "layers": meta.get(f"{arch}.block_count") or 0}
+            "layers": meta.get(f"{arch}.block_count") or 0, "sampling": _sampling(meta)}
 
 
 def missing_shards(path):
