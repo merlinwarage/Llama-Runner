@@ -17,3 +17,5 @@ release.bat
 /README_LLAMAC.md
 /data/
 /project-root/
+# release zips made by tools/package.ps1 or downloaded for scanning
+/release/

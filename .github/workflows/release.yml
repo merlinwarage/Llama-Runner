@@ -1,0 +1,74 @@
+# Started by hand (Actions > release > Run workflow): takes the zip that build.yml made from the current main commit (it
+# builds nothing itself) and makes a DRAFT release v<VERSION of launcher.py> with it. Only the owner sees a draft; the tag
+# is made when it is published. Before publishing: scan the draft's zip (tools\scan.ps1) and edit the notes. The app's
+# self-update offers a release to users as soon as it is published.
+name: release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+      attestations: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the version
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || fail "Run this workflow on main, not on $GITHUB_REF_NAME"
+          v=$(sed -nE 's/^VERSION = "v([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' launcher.py)
+          [ -n "$v" ] || fail "VERSION not found in launcher.py"
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$v" --jq '.[].ref')
+          if grep -qxF "refs/tags/v$v" <<< "$tags"; then fail "v$v exists already: change VERSION in launcher.py first"; fi
+          rels=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "v$v" <<< "$rels"; then fail "There is a draft for v$v already: publish or delete it first"; fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+      - name: Get the zip of this commit's build and check where it was built
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          zip="llama-runner-v${VERSION}_x64.zip"
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build.yml --branch main --commit "$GITHUB_SHA" --status success \
+            --json databaseId,event --jq '[.[] | select(.event != "pull_request")][0].databaseId // empty')
+          [ -n "$run" ] || fail "No finished build of this commit yet: wait for the build workflow, or see why it failed"
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" --jq ".artifacts[] | select(.name == \"$zip\" and (.expired | not)) | .id")
+          [ -n "$id" ] || fail "Build $run has no $zip (kept for 90 days): run the build workflow again"
+          echo "Build run $run, artifact $id"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$zip"
+          gh attestation verify "$zip" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA"
+      - name: Write the first version of the notes
+        run: |
+          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+          {
+            echo "### Changes"
+            git log --no-merges --format='- %s' "$last..HEAD"
+            echo
+            echo "**Full Changelog**: https://github.com/$GITHUB_REPOSITORY/compare/$last...v$VERSION"
+          } > notes.md
+          cat notes.md
+      - name: Make the draft release
+        run: |
+          zip="llama-runner-v${VERSION}_x64.zip"
+          url=$(gh release create "v$VERSION" "$zip" --draft --target "$GITHUB_SHA" --title "Llama-Runner v$VERSION" --notes-file notes.md)
+          {
+            echo "## Draft of v$VERSION is ready: nothing is public yet"
+            echo "1. Scan its zip on your PC, in the repo folder:"
+            echo '```'
+            echo "gh release download v$VERSION -D release\\$VERSION"
+            echo "powershell -ExecutionPolicy Bypass -File tools\\scan.ps1 release\\$VERSION\\$zip"
+            echo '```'
+            echo "2. All clean: [open the draft]($url), edit the notes and publish it. Something is flagged: don't publish."
+            echo
+            echo "SHA-256: \`$(sha256sum "$zip" | cut -d' ' -f1)\`"
+          } >> "$GITHUB_STEP_SUMMARY"

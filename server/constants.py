@@ -37,7 +37,7 @@ NEGATABLE = {"jinja", "mmap", "webui", "cont-batching", "warmup", "context-shift
              "perf", "direct-io", "repack", "escape", "log-jsonl", "log-prefix", "log-timestamps", "cors-credentials",
              "cache-idle-slots", "cache-prompt", "prefill-assistant", "skip-chat-parsing", "reasoning-preserve",
              "spec-draft-backend-sampling", "models-autoload", "mmproj-auto", "ui-mcp-proxy", "kv-unified", "agent",
-             "chat-input-special"}
+             "chat-input-special", "kv-unified-preempt"}
 
 # "no-X" switches whose explicit false maps to the positive "--X"
 INVERSE_FLAGS = {"no-webui", "no-mmproj-offload", "no-mmap", "no-warmup", "no-cont-batching",

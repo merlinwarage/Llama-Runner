@@ -44,7 +44,7 @@ MEMORY_KEYS = {"ctx-size", "cache-type-k", "cache-type-v", "ubatch-size", "paral
 SPEED_KEYS = {"load-mode", "lazy-mode", "threads", "threads-batch", "prio", "poll", "batch-size", "ubatch-size", "flash-attn",
               "n-gpu-layers", "n-cpu-moe", "n-cpu-ffn", "cpu-moe", "moe-cache-fit", "moe-cache-mib", "moe-cache-host-mib",
               "moe-cache-cpu-share", "fit", "fit-target", "kv-offload", "op-offload", "repack", "no-host", "spec-type",
-              "spec-draft-n-max", "spec-draft-n-min", "spec-draft-p-min", "backend-sampling"}
+              "spec-draft-n-max", "spec-draft-n-min", "spec-draft-p-min", "backend-sampling", "act-type"}
 _LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 

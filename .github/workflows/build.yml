@@ -1,0 +1,49 @@
+# Builds LlamaRunner from a clean checkout and makes the release zip as a downloadable artifact.
+# It publishes nothing. release.yml makes a draft release from the zip of the current main commit.
+# Python 3.12 is the version whose DLL and stdlib the release carries in runtime\.
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # both for the provenance record
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Build
+        shell: cmd
+        env:
+          PY_PYTHON: "3.12" # build.bat runs "py", which would pick the newest Python of the runner
+        run: |
+          py -c "import sys; sys.exit(sys.version_info[:2] != (3, 12))" || exit /b 1
+          rem nul answers the "pause" at the end of build.bat
+          call "%GITHUB_WORKSPACE%\build.bat" < nul || exit /b 1
+      - name: Make the release zip
+        shell: powershell
+        run: .\tools\package.ps1 -OutDir out
+      # a signed record that this zip was built here from this commit: gh attestation verify <zip> --repo <owner>/<repo>
+      - name: Record provenance
+        if: github.event_name != 'pull_request' # release.yml checks this record
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/*.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: out/*.zip
+          archive: false
+          if-no-files-found: error

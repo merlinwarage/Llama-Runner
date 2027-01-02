@@ -61,6 +61,7 @@ n-predict | t | Tokens to predict (-1 = infinity)
 keep | t | Tokens to keep from the initial prompt (0 default, -1 = all)
 swa-full | f | Use full-size SWA cache
 kv-unified | b | Single unified KV buffer shared across all sequences
+kv-unified-preempt | b | When the unified KV cache is full, pause the newest request and recompute it later instead of failing (default enabled, needs unified KV)
 kv-offload | b | KV cache offloading (default enabled)
 kv-unified-per-slot | t | Context limit per parallel slot
 cache-ram | t | Max prompt cache size in MiB (default 8192, -1 no limit, 0 disable)
@@ -80,6 +81,7 @@ slot-save-path | p:dir | Directory to save slot KV cache
 ## Memory, offload & performance
 lazy-mode | c:on,auto,off | On-demand reading of large tensors such as per-layer embeddings (needs mmap)
 repack | b | Weight repacking (default enabled)
+act-type | c:f32,bf16 | Activation data type; bf16 is used only where the model and the devices support it, else f32 (default f32)
 no-host | f | Bypass host buffer, allowing extra buffers
 op-offload | b | Offload host tensor operations to device (default true)
 perf | b | libllama internal performance timings
@@ -149,6 +151,7 @@ backend-sampling | f | Backend sampling (experimental)
 ## Chat, reasoning & templates
 chat-template | t | Built-in template name or inline Jinja template
 chat-template-kwargs | t | Extra template params as a JSON object string
+prompt-hints | c:on,off | Add tool-choice hints to chat prompts (default on)
 reasoning | c:on,off,auto | Use reasoning/thinking in chat
 reasoning-format | c:none,deepseek,deepseek-legacy,auto | How thought tags are extracted/returned
 reasoning-effort | t | default, minimal, low, medium, high, xhigh or max
